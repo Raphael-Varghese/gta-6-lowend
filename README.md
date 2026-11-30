@@ -26,7 +26,7 @@ These are development goals, not claims about features that currently exist.
 ## Planned Technology
 
 | Component | Technology |
-|---|---|
+| --- | --- |
 | Language | Python 3 |
 | 3D Engine | Panda3D |
 | Model Loading | panda3d-gltf |
@@ -40,7 +40,7 @@ These are development goals, not claims about features that currently exist.
 ## Initial Hardware Target
 
 | Component | Specification |
-|---|---|
+| --- | --- |
 | CPU | Intel Core 3 100U |
 | GPU | Intel integrated graphics |
 | System RAM | 8 GB |
@@ -52,9 +52,7 @@ Performance will be measured on the actual target machine. Resolution, visual qu
 
 ## Performance Principles
 
-The project will prioritize consistent frame times and predictable memory use over expensive effects.
-
-Planned techniques include:
+The project will prioritize consistent frame times and predictable memory use over expensive effects. Planned techniques include:
 
 - Frustum and distance culling.
 - Level-of-detail models.
@@ -74,13 +72,11 @@ Models, textures, fonts, and audio will be supplied separately by the project ma
 
 **Do not assume that a model being downloadable from Sketchfab or another asset site makes it free to use.** Check the individual asset's license, attribution requirements, redistribution terms, and commercial-use restrictions before including it.
 
-Large third-party assets will not be committed to this repository by default.
-
-Do not upload copyrighted game assets, ripped GTA assets, or files you do not have permission to redistribute.
+Large third-party assets will not be committed to this repository by default. Do not upload copyrighted game assets, ripped GTA assets, or files you do not have permission to redistribute.
 
 ## Planned Repository Structure
 
-\`\`\`text
+```text
 gta-6-lowend/
 ├── README.md
 ├── vice_city.py
@@ -92,7 +88,7 @@ gta-6-lowend/
 └── docs/
     ├── planning/
     └── asset-guide/
-\`\`\`
+```
 
 ## Development Roadmap
 
