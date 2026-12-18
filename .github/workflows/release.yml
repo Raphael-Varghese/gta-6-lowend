@@ -1,0 +1,78 @@
+name: Build and Release Windows EXE
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag (for example v0.1.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements-build.txt
+
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          VERSION=$(python -c "import vice_city; print(vice_city.__version__)")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
+
+      - name: Build EXE
+        run: pyinstaller --clean --noconfirm GTA6LowEnd.spec
+
+      - name: Smoke test EXE (no window)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\GTA6LowEnd.exe" -ArgumentList "--self-test" -Wait -PassThru
+          if ($p.ExitCode -ne 0) {
+            Write-Error "Self-test failed with exit code $($p.ExitCode)"
+            exit 1
+          }
+          Write-Host "Self-test passed."
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
+          name: "v${{ steps.version.outputs.version }} - Stage 1: Project setup"
+          body: |
+            ## GTA 6 Low-End v${{ steps.version.outputs.version }}
+
+            Stage 1 (M0): project setup.
+
+            - Opens the game window with the title bar and a stage card.
+            - Shows the version and the current stage.
+            - Press Esc or close the window to quit.
+            - Use `--self-test` to start without a window and quit at once (exit code 0).
+            - Includes `--version` to print the version.
+
+            This build has no driving, city, or traffic yet. Those come in later stages.
+
+            The attached `GTA6LowEnd.exe` is a single-file Windows executable built with PyInstaller and Panda3D.
+          files: dist/GTA6LowEnd.exe
+          fail_on_unmatched_files: true
+          draft: false
+          prerelease: false

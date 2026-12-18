@@ -6,9 +6,9 @@ An independent personal project exploring an open-world, Vice City-inspired 3D d
 
 ## Project Status
 
-**Pre-development / Planning**
+**Stage 1 complete: project setup (M0)**
 
-The game has not been implemented yet. The initial goal is to establish the technical architecture, gather properly licensed assets, and validate performance on low-end hardware before expanding the world and gameplay systems.
+The project now has a runnable application shell. Version 0.1.0 opens the game window and shows the stage card. Driving, the city, and traffic are not in the game yet; they come in the next stages.
 
 ## Project Goals
 
@@ -92,21 +92,47 @@ gta-6-lowend/
 
 ## Development Roadmap
 
-1. Planning and asset specification.
-2. Rendering prototype.
-3. Vehicle physics and camera systems.
-4. World streaming and LOD.
-5. City environment and population.
-6. Traffic, pedestrians, and AI.
-7. Missions and gameplay systems.
-8. Audio, HUD, menus, and presentation.
-9. Optimization and packaging.
+1. Planning and asset specification. (done)
+2. Project setup: application shell and first release. (done, v0.1.0)
+3. Rendering prototype.
+4. Vehicle physics and camera systems.
+5. World streaming and LOD.
+6. City environment and population.
+7. Traffic, pedestrians, and AI.
+8. Missions and gameplay systems.
+9. Audio, HUD, menus, and presentation.
+10. Optimization and packaging.
 
 Each milestone depends on testing the previous one. The complete feature set is not expected to exist in the first playable build.
 
+See [docs/planning/implementation-plan.md](docs/planning/implementation-plan.md) for the code structure and milestone exit checks.
+
 ## Running the Project
 
-There is no runnable game build yet. Installation instructions will be added when the first prototype and its dependency versions are ready.
+Requirements: Python 3.12 and the packages in `requirements.txt`.
+
+```bash
+pip install -r requirements.txt
+python main.py
+```
+
+Options:
+
+- `python main.py --version` prints the version.
+- `python main.py --self-test` starts without a window, quits at once, and returns exit code 0.
+
+### Windows executable
+
+Each version has a single-file Windows executable, `GTA6LowEnd.exe`, on the GitHub Releases page. The current version is v0.1.0 (Stage 1). The executable is built on a Windows runner by `.github/workflows/release.yml`.
+
+### Building the executable locally (Windows)
+
+```bash
+pip install -r requirements-build.txt
+pyinstaller --clean --noconfirm GTA6LowEnd.spec
+```
+
+The file is written to `dist\GTA6LowEnd.exe`.
 
 ## Contributions
 
@@ -114,4 +140,6 @@ This is currently a personal project. Suggestions, bug reports, and constructive
 
 ## License
 
-No blanket open-source license is granted at this stage. Unless a future LICENSE file states otherwise, all original source code and project materials in this repository are reserved by the author. Third-party assets remain subject to their own licenses.
+This project is released under the MIT License. See the [LICENSE](LICENSE) file for the full terms. Copyright (c) 2026 Code_Boss.
+
+Third-party assets remain subject to their own licenses.
