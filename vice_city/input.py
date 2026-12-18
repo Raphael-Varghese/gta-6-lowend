@@ -32,8 +32,12 @@ class KeyboardInput:
         else:
             self._held.discard(key)
 
-    def _press_reset(self) -> None:
+    def clear(self) -> None:
+        """Forget held keys, for example when the game pauses or resumes."""
         self._held.clear()
+
+    def _press_reset(self) -> None:
+        self.clear()
         if self._on_reset is not None:
             self._on_reset()
 

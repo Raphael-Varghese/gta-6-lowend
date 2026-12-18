@@ -1,23 +1,46 @@
-"""Application shell for stage 7 (M6): drive through a streamed procedural city with traffic."""
+"""Application shell for stage 8 (M7): menu, pause, settings, and the streamed city."""
 
 from __future__ import annotations
 
 import json
 import math
 import statistics
+import tempfile
 import time
+from dataclasses import fields, replace
 from pathlib import Path
 
 from direct.showbase.ShowBase import ShowBase
-from panda3d.core import ClockObject, WindowProperties
+from panda3d.core import ClockObject, WindowProperties, loadPrcFileData
 
 from . import APP_NAME, __version__
+from .audio.manager import AudioManager
 from .camera import FollowCamera
 from .input import KeyboardInput
+from .paths import asset_path
 from .render.fps import FpsCounter, add_fps_task
 from .render.hud import Hud
 from .render.scene import build_test_scene
-from .settings import Settings, load_settings, settings_path
+from .settings import (
+    DISPLAY_BORDERLESS,
+    DISPLAY_FULLSCREEN,
+    DISPLAY_WINDOWED,
+    VOLUME_KEYS,
+    Settings,
+    load_settings,
+    save_settings,
+    settings_path,
+)
+from .shell import (
+    MENU,
+    PAUSED,
+    PLAYING,
+    SETTINGS,
+    Shell,
+    apply_fps_cap,
+    window_properties,
+)
+from .ui.menus import GameMenus
 from .vehicle.car import CarInputs
 from .vehicle.physics import BulletCar
 from .world.chunk import (
@@ -51,41 +74,88 @@ LONG_DRIVE_STEP = 5.0  # metres per streaming update on the long drive check
 
 
 class GameApp(ShowBase):
-    """Panda3D application. Stage 7 streams the city and traffic around the car."""
+    """Panda3D application with a menu shell around the streamed city and traffic."""
 
-    def __init__(self, settings: Settings, self_test: bool = False) -> None:
+    def __init__(
+        self,
+        settings: Settings,
+        self_test: bool = False,
+        start_in_game: bool = False,
+    ) -> None:
         super().__init__(windowType="none" if self_test else "onscreen")
-        self.settings = settings
+        self.settings = settings.normalized()
         self._self_test = self_test
+        self._settings_file = settings_path()
+        self._save_error: str | None = None
         self._fps_task = None
         self._accumulator = 0.0
+        self.shell = Shell(PLAYING if start_in_game else MENU)
 
         self.car = BulletCar(self.render)
         self.scene = build_test_scene(self)
         self.scene.car_model.reparentTo(self.car.chassis)
         self.scene.car_model.setPos(0.0, 0.0, -self.car.tuning.rest_height)
-        self.streaming = StreamingWorld(self.render, self.car.world)
+        self.streaming = StreamingWorld(
+            self.render,
+            self.car.world,
+            view_distance=float(self.settings.draw_distance),
+        )
         self.streaming.preload(self.car.get_state().position)
         self.traffic = TrafficSystem(self.render)
         self.traffic.preload(self.car.get_state().position, self.streaming.loaded_coords())
+        self.audio = AudioManager(
+            self.loader,
+            master_volume=self.settings.master_volume,
+            music_volume=self.settings.music_volume,
+            effects_volume=self.settings.effects_volume,
+        )
+
+        self.hud = Hud(self)
+        self.menus = GameMenus(
+            self,
+            lambda: self.settings,
+            {
+                "on_play": self._on_play,
+                "on_resume": self._on_resume,
+                "on_open_settings": self._open_settings,
+                "on_close_settings": self._close_settings,
+                "on_main_menu": self._return_to_main_menu,
+                "on_quit": self.userExit,
+                "on_change": self._change_settings,
+                "on_sound": lambda: self.audio.play_effect("click"),
+            },
+        )
+        self.input = KeyboardInput(self, on_reset=self._on_reset_requested)
 
         if self_test:
+            self.menus.hide_all()
             self._run_self_test()
             return
 
         self._apply_window_settings()
         self._apply_fps_cap()
-        self.hud = Hud(self)
+        self._apply_audio_volumes()
         self.hud.set_world_stats(self.streaming.stats)
+        self.hud.set_traffic_count(self.traffic.stats.cars)
         self._fps = FpsCounter(self.hud.fps_text)
         self._fps_task = add_fps_task(self.taskMgr, self._fps)
         self.follow_camera = FollowCamera(self.cam, self.car.chassis)
         self.follow_camera.snap()
-        self.input = KeyboardInput(self, on_reset=self._reset_car)
+        self._register_shell_keys()
         self.taskMgr.add(self._update, "car-update")
-        self.accept("escape", self.userExit)
+        if self.shell.state == PLAYING:
+            self._enter_playing()
+        else:
+            self.audio.start_music()
+            self._show_shell_screen(MENU)
 
     def destroy(self) -> None:
+        audio = getattr(self, "audio", None)
+        if audio is not None:
+            audio.shutdown()
+        menus = getattr(self, "menus", None)
+        if menus is not None:
+            menus.destroy()
         traffic = getattr(self, "traffic", None)
         if traffic is not None:
             traffic.shutdown()
@@ -94,25 +164,144 @@ class GameApp(ShowBase):
             streaming.shutdown()
         super().destroy()
 
+    # -- settings, display, and audio --------------------------------------
+
+    def _desktop_size(self) -> tuple[int, int] | None:
+        try:
+            width = int(self.pipe.getDisplayWidth())
+            height = int(self.pipe.getDisplayHeight())
+            if width > 0 and height > 0:
+                return (width, height)
+        except Exception:
+            pass
+        return None
+
     def _apply_window_settings(self) -> None:
-        props = WindowProperties()
-        props.setTitle(f"{APP_NAME} v{__version__} - traffic")
-        if self.settings.width > 0 and self.settings.height > 0:
-            props.setSize(self.settings.width, self.settings.height)
-        if self.settings.fullscreen:
-            props.setFullscreen(True)
+        if self._self_test or self.win is None:
+            return
+        props = window_properties(
+            self.settings,
+            f"{APP_NAME} v{__version__}",
+            desktop_size=self._desktop_size(),
+            cursor_hidden=(self.shell.state == PLAYING),
+        )
         self.win.requestProperties(props)
         self.disableMouse()
 
+    def _set_cursor_hidden(self, hidden: bool) -> None:
+        if self._self_test or self.win is None:
+            return
+        props = WindowProperties()
+        props.setCursorHidden(hidden)
+        self.win.requestProperties(props)
+
     def _apply_fps_cap(self) -> None:
-        if self.settings.fps_cap > 0:
-            clock = ClockObject.getGlobalClock()
-            clock.setMode(ClockObject.MLimited)
-            clock.setFrameRate(self.settings.fps_cap)
+        apply_fps_cap(ClockObject.getGlobalClock(), self.settings.fps_cap)
+
+    def _apply_draw_distance(self) -> None:
+        self.streaming.view_distance = float(self.settings.draw_distance)
+
+    def _apply_audio_volumes(self) -> None:
+        self.audio.apply_volumes(
+            self.settings.master_volume,
+            self.settings.music_volume,
+            self.settings.effects_volume,
+        )
+
+    def _change_settings(self, changes: dict) -> None:
+        """Apply changed settings at once and save the settings file."""
+        updated = replace(self.settings, **changes).normalized()
+        for field in fields(Settings):
+            setattr(self.settings, field.name, getattr(updated, field.name))
+        if any(key in changes for key in ("width", "height", "display_mode")):
+            self._apply_window_settings()
+        if "fps_cap" in changes:
+            self._apply_fps_cap()
+        if "draw_distance" in changes:
+            self._apply_draw_distance()
+        if any(key in changes for key in VOLUME_KEYS):
+            self._apply_audio_volumes()
+        if "draw_distance" in changes:
+            # Apply culling now, so the world behind a menu changes at once.
+            self.streaming.update(self.car.get_state().position)
+        try:
+            save_settings(self.settings, self._settings_file)
+            self._save_error = None
+        except OSError as exc:
+            self._save_error = str(exc)
+            print(f"Warning: could not save settings: {exc}")
+        self.menus.refresh()
+
+    # -- shell flow --------------------------------------------------------
+
+    def _register_shell_keys(self) -> None:
+        self.accept("escape", self._on_escape)
+        for key in ("arrow_up", "arrow_down", "arrow_left", "arrow_right", "enter", "space"):
+            self.accept(key, self._on_ui_key, [key])
+
+    def _on_ui_key(self, key: str) -> None:
+        if self.shell.state == PLAYING:
+            return
+        self.menus.handle_key(key)
+
+    def _on_escape(self) -> None:
+        state = self.shell.state
+        if state == SETTINGS:
+            self._close_settings()
+        elif state == PAUSED:
+            self._on_resume()
+        elif state == PLAYING:
+            self._pause_game()
+        else:
+            self.userExit()
+
+    def _on_reset_requested(self) -> None:
+        if self.shell.state == PLAYING:
+            self._reset_car()
+
+    def _show_shell_screen(self, state: str) -> None:
+        self._accumulator = 0.0
+        self.input.clear()
+        self.hud.set_visible(False)
+        self.menus.show(state)
+        self._set_cursor_hidden(False)
+
+    def _enter_playing(self) -> None:
+        self._accumulator = 0.0
+        self.input.clear()
+        self.menus.hide_all()
+        self.hud.set_visible(True)
+        self._set_cursor_hidden(True)
+
+    def _on_play(self) -> None:
+        if self.shell.start_game():
+            self._enter_playing()
+
+    def _pause_game(self) -> None:
+        if self.shell.pause():
+            self._show_shell_screen(PAUSED)
+
+    def _on_resume(self) -> None:
+        if self.shell.resume():
+            self._enter_playing()
+
+    def _open_settings(self) -> None:
+        if self.shell.open_settings():
+            self._show_shell_screen(SETTINGS)
+
+    def _close_settings(self) -> None:
+        if self.shell.close_settings():
+            self._show_shell_screen(self.shell.state)
+
+    def _return_to_main_menu(self) -> None:
+        if self.shell.to_menu():
+            self._show_shell_screen(MENU)
 
     # -- game loop ---------------------------------------------------------
 
     def _update(self, task):
+        if self.shell.state != PLAYING:
+            return task.cont
         clock = ClockObject.getGlobalClock()
         dt = min(clock.getDt(), 0.25)
         tuning = self.car.tuning
@@ -148,12 +337,13 @@ class GameApp(ShowBase):
     # -- checks and benchmark ---------------------------------------------
 
     def _run_self_test(self) -> None:
-        """Headless checks for the city layout, streaming, traffic, then driving and collision."""
+        """Headless checks for the city, streaming, traffic, driving, then the game shell."""
         self._run_procedural_self_test()
         self._run_streaming_self_test()
         self._run_long_drive_self_test()
         self._run_traffic_self_test()
         self._run_physics_self_test()
+        self._run_shell_self_test()
 
     def _run_procedural_self_test(self) -> None:
         """Check the seeded city generator: determinism, bounds, gaps, variety."""
@@ -642,6 +832,464 @@ class GameApp(ShowBase):
 
         car.reset()
 
+    def _run_shell_self_test(self) -> None:
+        """Check the shell states, every settings value, saving, audio gains, and menu keys."""
+        # 1) The state machine: allowed moves work and other moves do nothing.
+        shell = Shell()
+        if shell.state != MENU:
+            raise RuntimeError("Shell did not start at the main menu")
+        for action in (shell.pause, shell.resume, shell.close_settings, shell.to_menu):
+            if action():
+                raise RuntimeError("Shell changed state from the main menu when it should not")
+        if not shell.open_settings() or shell.state != SETTINGS:
+            raise RuntimeError("Shell did not open settings from the main menu")
+        if shell.start_game() or shell.pause():
+            raise RuntimeError("Shell left settings through a game action")
+        if not shell.close_settings() or shell.state != MENU:
+            raise RuntimeError("Shell did not return from settings to the main menu")
+        if not shell.start_game() or shell.state != PLAYING:
+            raise RuntimeError("Shell did not start the game")
+        if not shell.pause() or shell.state != PAUSED:
+            raise RuntimeError("Shell did not pause")
+        if shell.start_game() or shell.state != PAUSED:
+            raise RuntimeError("Shell left pause when it should not")
+        if not shell.open_settings() or shell.state != SETTINGS:
+            raise RuntimeError("Shell did not open settings from pause")
+        if not shell.close_settings() or shell.state != PAUSED:
+            raise RuntimeError("Shell did not return from settings to pause")
+        if not shell.resume() or shell.state != PLAYING:
+            raise RuntimeError("Shell did not resume")
+        if not shell.pause() or not shell.to_menu() or shell.state != MENU:
+            raise RuntimeError("Shell did not return from pause to the main menu")
+
+        # 2) Window properties for each display mode, and the FPS cap helper.
+        desktop = (1920, 1200)
+        windowed = Settings(width=1280, height=720, display_mode=DISPLAY_WINDOWED)
+        props = window_properties(windowed, "GTA 6 Low-End", desktop, cursor_hidden=False)
+        if (
+            props.getTitle() != "GTA 6 Low-End"
+            or props.getFullscreen()
+            or props.getUndecorated()
+            or (props.getXSize(), props.getYSize()) != (1280, 720)
+            or (props.getXOrigin(), props.getYOrigin()) != (320, 240)
+            or props.getCursorHidden()
+        ):
+            raise RuntimeError("Windowed window properties are wrong")
+        borderless = replace(windowed, display_mode=DISPLAY_BORDERLESS)
+        props = window_properties(borderless, "GTA 6 Low-End", desktop, cursor_hidden=False)
+        if (
+            props.getFullscreen()
+            or not props.getUndecorated()
+            or (props.getXSize(), props.getYSize()) != (1920, 1200)
+            or (props.getXOrigin(), props.getYOrigin()) != (0, 0)
+        ):
+            raise RuntimeError("Borderless window properties are wrong")
+        fullscreen = replace(windowed, display_mode=DISPLAY_FULLSCREEN)
+        props = window_properties(fullscreen, "GTA 6 Low-End", desktop, cursor_hidden=True)
+        if props.getFullscreen() is not True or props.getUndecorated() or not props.getCursorHidden():
+            raise RuntimeError("Fullscreen window properties are wrong")
+
+        class FpsProbe:
+            def __init__(self):
+                self.calls = []
+
+            def setMode(self, mode):
+                self.calls.append(("mode", mode))
+
+            def setFrameRate(self, rate):
+                self.calls.append(("rate", rate))
+
+        probe = FpsProbe()
+        apply_fps_cap(probe, 60)
+        if probe.calls != [("mode", ClockObject.MLimited), ("rate", 60.0)]:
+            raise RuntimeError(f"FPS cap 60 did not limit the clock: {probe.calls}")
+        probe.calls.clear()
+        apply_fps_cap(probe, 0)
+        if probe.calls != [("mode", ClockObject.MNormal)]:
+            raise RuntimeError(f"Uncapped FPS did not remove the limit: {probe.calls}")
+        probe_clock = ClockObject()
+        apply_fps_cap(probe_clock, 90)
+        if probe_clock.getMode() != ClockObject.MLimited:
+            raise RuntimeError("A real ClockObject was not limited")
+        apply_fps_cap(probe_clock, 0)
+        if probe_clock.getMode() != ClockObject.MNormal:
+            raise RuntimeError("A real ClockObject stayed limited at 0 FPS cap")
+
+        # 3) Audio gains use master x music and master x effects on real sound handles.
+        for filename in ("music_loop.wav", "ui_click.wav"):
+            if not asset_path("audio", filename).is_file():
+                raise RuntimeError(f"Missing shell audio file: {filename}")
+        if self.audio.loaded != 2:
+            raise RuntimeError(f"Shell audio files did not load: {self.audio.loaded} of 2")
+
+        class FakeSound:
+            def __init__(self, path):
+                self.path = path
+                self.volume = 1.0
+                self.loop = False
+                self.plays = 0
+                self.stops = 0
+
+            def setVolume(self, value):
+                self.volume = value
+
+            def setLoop(self, value):
+                self.loop = bool(value)
+
+            def play(self):
+                self.plays += 1
+
+            def stop(self):
+                self.stops += 1
+
+        class FakeLoader:
+            def __init__(self):
+                self.sounds = []
+
+            def loadSfx(self, path):
+                sound = FakeSound(path)
+                self.sounds.append(sound)
+                return sound
+
+        fake_loader = FakeLoader()
+        fake_audio = AudioManager(fake_loader, master_volume=1.0, music_volume=0.5, effects_volume=0.4)
+        if fake_audio.loaded != 2:
+            raise RuntimeError("Audio manager did not load the music and click sounds")
+        fake_music, fake_click = fake_loader.sounds
+        if not fake_music.path.endswith("music_loop.wav") or not fake_click.path.endswith("ui_click.wav"):
+            raise RuntimeError("Audio manager loaded the wrong sound files")
+        if abs(fake_music.volume - 0.5) > 1e-9 or abs(fake_click.volume - 0.4) > 1e-9:
+            raise RuntimeError("Initial music and effects gains are wrong")
+        fake_audio.start_music()
+        fake_audio.start_music()
+        if fake_music.plays != 1 or not fake_music.loop:
+            raise RuntimeError("Music did not start once as a loop")
+        fake_audio.play_effect("click")
+        if fake_click.plays != 1:
+            raise RuntimeError("Click effect did not play")
+        fake_audio.apply_volumes(0.5, 0.5, 0.4)
+        if abs(fake_music.volume - 0.25) > 1e-9 or abs(fake_click.volume - 0.2) > 1e-9:
+            raise RuntimeError("Volume changes did not reach the playing sounds")
+        fake_audio.apply_volumes(0.0, 1.0, 1.0)
+        if fake_music.volume != 0.0 or fake_click.volume != 0.0:
+            raise RuntimeError("Master volume 0 did not mute the sounds")
+        fake_audio.shutdown()
+        if fake_music.stops != 1:
+            raise RuntimeError("Audio shutdown did not stop the music")
+
+        # 4) Settings file: full save/load, bad values, old fullscreen field, corrupt file.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            path = tmp_dir / "settings.json"
+            sample = Settings(
+                width=1600,
+                height=900,
+                display_mode=DISPLAY_BORDERLESS,
+                fps_cap=60,
+                draw_distance=250.0,
+                master_volume=0.6,
+                music_volume=0.4,
+                effects_volume=0.8,
+            )
+            save_settings(sample, path)
+            if load_settings(path) != sample:
+                raise RuntimeError("Saved settings did not load back the same")
+            if path.with_name(path.name + ".tmp").exists():
+                raise RuntimeError("Temporary settings file was left behind")
+
+            bad_path = tmp_dir / "bad.json"
+            bad_path.write_text(
+                json.dumps(
+                    {
+                        "width": 10,
+                        "height": "x",
+                        "display_mode": "weird",
+                        "fps_cap": -5,
+                        "draw_distance": 9999,
+                        "master_volume": 4.0,
+                        "music_volume": -2.0,
+                        "effects_volume": "loud",
+                        "unknown": 1,
+                    }
+                ),
+                encoding="utf-8",
+            )
+            bad = load_settings(bad_path)
+            if (
+                bad.width != 640
+                or bad.height != 720
+                or bad.display_mode != DISPLAY_WINDOWED
+                or bad.fps_cap != 0
+                or bad.draw_distance != 300.0
+                or bad.master_volume != 1.0
+                or bad.music_volume != 0.0
+                or bad.effects_volume != 0.8
+            ):
+                raise RuntimeError(f"Bad settings values were not clamped safely: {bad}")
+            low_cap_path = tmp_dir / "low_cap.json"
+            low_cap_path.write_text(json.dumps({"fps_cap": 5}), encoding="utf-8")
+            if load_settings(low_cap_path).fps_cap != 24:
+                raise RuntimeError("A too-low positive FPS cap was not raised to 24")
+
+            old_path = tmp_dir / "old.json"
+            old_path.write_text(
+                json.dumps({"width": 1280, "height": 720, "fullscreen": True, "fps_cap": 30}),
+                encoding="utf-8",
+            )
+            old = load_settings(old_path)
+            if (
+                old.display_mode != DISPLAY_FULLSCREEN
+                or old.width != 1280
+                or old.height != 720
+                or old.fps_cap != 30
+                or old.draw_distance != 200.0
+                or old.master_volume != 1.0
+                or old.music_volume != 0.7
+                or old.effects_volume != 0.8
+            ):
+                raise RuntimeError(f"Old 0.7.0 settings did not migrate: {old}")
+            broken_path = tmp_dir / "broken.json"
+            broken_path.write_text("{not json", encoding="utf-8")
+            for missing in (tmp_dir / "missing.json", broken_path):
+                if load_settings(missing) != Settings():
+                    raise RuntimeError(f"Invalid settings file did not give defaults: {missing}")
+
+            # 5) Drive the real menu screens with the app callbacks and a temp settings file.
+            original = replace(self.settings)
+            saved_path = self._settings_file
+            live_path = tmp_dir / "live_settings.json"
+
+            def set_live_settings(values: Settings) -> None:
+                for field in fields(Settings):
+                    setattr(self.settings, field.name, getattr(values, field.name))
+
+            def press(key: str) -> None:
+                if not self.menus.handle_key(key):
+                    raise RuntimeError(f"Menu did not handle key {key!r} in {self.menus.visible}")
+
+            def ui_text(name: str, expected: str) -> None:
+                text = self.menus.settings_screen.value_text(name)
+                if text != expected:
+                    raise RuntimeError(f"Settings row {name} shows {text!r}, expected {expected!r}")
+
+            def saved(expected: dict) -> None:
+                data = json.loads(live_path.read_text(encoding="utf-8"))
+                for key, value in expected.items():
+                    if data.get(key) != value:
+                        raise RuntimeError(
+                            f"Saved setting {key} is {data.get(key)!r}, expected {value!r}"
+                        )
+
+            def close(a: float, b: float, label: str) -> None:
+                if abs(a - b) > 1e-6:
+                    raise RuntimeError(f"{label}: got {a}, expected {b}")
+
+            try:
+                set_live_settings(Settings())
+                self._settings_file = live_path
+                self._apply_draw_distance()
+                self._apply_audio_volumes()
+                self._apply_fps_cap()
+                self.shell = Shell(MENU)
+                self.menus.show(MENU)
+
+                # Main menu -> Settings with the mouse command of the Settings button.
+                self.menus.main_screen.rows[1].button["command"]()
+                if self.shell.state != SETTINGS or self.menus.visible != SETTINGS:
+                    raise RuntimeError("Main menu did not open the settings screen")
+                if not self.menus.settings_screen.rows[0].spec.name == "resolution":
+                    raise RuntimeError("Settings screen does not start at resolution")
+
+                # Resolution: 1280x720 -> 1366x768 with the mouse command of the > arrow.
+                self.menus.settings_screen.rows[0].right["command"]()
+                if (self.settings.width, self.settings.height) != (1366, 768):
+                    raise RuntimeError("Resolution did not change to 1366 x 768")
+                ui_text("resolution", "1366 x 768")
+                saved({"width": 1366, "height": 768})
+                props = window_properties(self.settings, "GTA 6 Low-End", desktop, False)
+                if (props.getXSize(), props.getYSize()) != (1366, 768):
+                    raise RuntimeError("Resolution did not reach the window properties")
+
+                # Display mode: windowed -> borderless -> fullscreen -> windowed.
+                press("arrow_down")
+                press("arrow_right")
+                if self.settings.display_mode != DISPLAY_BORDERLESS:
+                    raise RuntimeError("Display mode did not change to borderless")
+                ui_text("display_mode", "Borderless")
+                saved({"display_mode": DISPLAY_BORDERLESS})
+                props = window_properties(self.settings, "GTA 6 Low-End", desktop, False)
+                if (
+                    props.getFullscreen()
+                    or not props.getUndecorated()
+                    or (props.getXSize(), props.getYSize()) != desktop
+                ):
+                    raise RuntimeError("Borderless mode did not reach the window properties")
+                press("arrow_right")
+                if self.settings.display_mode != DISPLAY_FULLSCREEN:
+                    raise RuntimeError("Display mode did not change to fullscreen")
+                ui_text("display_mode", "Fullscreen")
+                saved({"display_mode": DISPLAY_FULLSCREEN})
+                props = window_properties(self.settings, "GTA 6 Low-End", desktop, False)
+                if not props.getFullscreen() or props.getUndecorated():
+                    raise RuntimeError("Fullscreen mode did not reach the window properties")
+                press("arrow_right")
+                if self.settings.display_mode != DISPLAY_WINDOWED:
+                    raise RuntimeError("Display mode did not wrap back to windowed")
+                ui_text("display_mode", "Windowed")
+                saved({"display_mode": DISPLAY_WINDOWED})
+
+                # FPS cap: uncapped -> 30 -> uncapped.
+                press("arrow_down")
+                press("arrow_right")
+                if self.settings.fps_cap != 30:
+                    raise RuntimeError("FPS cap did not change to 30")
+                if ClockObject.getGlobalClock().getMode() != ClockObject.MLimited:
+                    raise RuntimeError("FPS cap 30 did not limit the game clock")
+                ui_text("fps_cap", "30 FPS")
+                saved({"fps_cap": 30})
+                press("arrow_left")
+                if self.settings.fps_cap != 0:
+                    raise RuntimeError("FPS cap did not return to uncapped")
+                if ClockObject.getGlobalClock().getMode() != ClockObject.MNormal:
+                    raise RuntimeError("Uncapped FPS did not remove the clock limit")
+                ui_text("fps_cap", "Uncapped")
+                saved({"fps_cap": 0})
+
+                # Draw distance: 200 -> 150 -> 100 -> 300 -> 200 m, with real culling.
+                press("arrow_down")
+                press("arrow_left")
+                if self.settings.draw_distance != 150.0 or self.streaming.view_distance != 150.0:
+                    raise RuntimeError("Draw distance did not change to 150 m")
+                ui_text("draw_distance", "150 m")
+                saved({"draw_distance": 150.0})
+                press("arrow_left")
+                if self.settings.draw_distance != 100.0 or self.streaming.view_distance != 100.0:
+                    raise RuntimeError("Draw distance did not change to 100 m")
+                saved({"draw_distance": 100.0})
+                self.streaming.preload((0.0, 0.0))
+                stats = self.streaming.update((0.0, 0.0))
+                if stats.hidden != 5:
+                    raise RuntimeError(f"Draw distance 100 m hid {stats.hidden} chunks, expected 5")
+                for _ in range(4):
+                    press("arrow_right")
+                if self.settings.draw_distance != 300.0 or self.streaming.view_distance != 300.0:
+                    raise RuntimeError("Draw distance did not change to 300 m")
+                stats = self.streaming.update((0.0, 0.0))
+                if stats.hidden != 0:
+                    raise RuntimeError(f"Draw distance 300 m hid {stats.hidden} chunks, expected 0")
+                press("arrow_left")
+                press("arrow_left")
+                if self.settings.draw_distance != 200.0 or self.streaming.view_distance != 200.0:
+                    raise RuntimeError("Draw distance did not return to 200 m")
+                ui_text("draw_distance", "200 m")
+                saved({"draw_distance": 200.0})
+
+                # Master, music, and effects volumes change real audio gains and save.
+                press("arrow_down")
+                press("arrow_left")
+                close(self.settings.master_volume, 0.9, "Master volume setting")
+                close(self.audio.music_gain, 0.9 * 0.7, "Music gain with master 0.9")
+                close(self.audio.effects_gain, 0.9 * 0.8, "Effects gain with master 0.9")
+                ui_text("master_volume", "90%")
+                saved({"master_volume": 0.9})
+                press("arrow_right")
+                close(self.audio.music_gain, 0.7, "Music gain with master 1.0")
+                close(self.audio.effects_gain, 0.8, "Effects gain with master 1.0")
+                ui_text("master_volume", "100%")
+                saved({"master_volume": 1.0})
+
+                press("arrow_down")
+                press("arrow_left")
+                close(self.settings.music_volume, 0.6, "Music volume setting")
+                close(self.audio.music_gain, 0.6, "Music gain with music 0.6")
+                ui_text("music_volume", "60%")
+                saved({"music_volume": 0.6})
+                press("arrow_right")
+                close(self.audio.music_gain, 0.7, "Music gain with music 0.7")
+                ui_text("music_volume", "70%")
+
+                press("arrow_down")
+                press("arrow_left")
+                close(self.settings.effects_volume, 0.7, "Effects volume setting")
+                close(self.audio.effects_gain, 0.7, "Effects gain with effects 0.7")
+                ui_text("effects_volume", "70%")
+                saved({"effects_volume": 0.7})
+                press("arrow_right")
+                close(self.audio.effects_gain, 0.8, "Effects gain with effects 0.8")
+                ui_text("effects_volume", "80%")
+
+                # Back returns to the main menu, then Play starts the game.
+                press("arrow_down")
+                press("enter")
+                if self.shell.state != MENU or self.menus.visible != MENU:
+                    raise RuntimeError("Back did not return to the main menu")
+                press("enter")
+                if self.shell.state != PLAYING or self.menus.visible is not None:
+                    raise RuntimeError("Play did not start the game and hide the menus")
+
+                # Escape pauses; the paused game loop does not step physics or traffic.
+                self._on_escape()
+                if self.shell.state != PAUSED or self.menus.visible != PAUSED:
+                    raise RuntimeError("Escape did not pause the game and show the pause menu")
+
+                class DummyTask:
+                    cont = True
+
+                self._accumulator = 0.123
+                before = self.car.get_state().position
+                result = self._update(DummyTask())
+                if result is not True or self._accumulator != 0.123:
+                    raise RuntimeError("The game loop ran while the game was paused")
+                if (self.car.get_state().position - before).length() > 1e-9:
+                    raise RuntimeError("The car moved while the game was paused")
+
+                # Pause -> Settings -> Esc -> Pause -> Esc -> Playing.
+                press("arrow_down")
+                press("enter")
+                if self.shell.state != SETTINGS or self.menus.visible != SETTINGS:
+                    raise RuntimeError("Pause menu did not open settings")
+                self._on_escape()
+                if self.shell.state != PAUSED or self.menus.visible != PAUSED:
+                    raise RuntimeError("Escape in settings did not return to the pause menu")
+                self._on_escape()
+                if self.shell.state != PLAYING or self.menus.visible is not None:
+                    raise RuntimeError("Escape in the pause menu did not resume the game")
+
+                # Pause -> Main Menu, then Play again.
+                self._on_escape()
+                press("arrow_down")
+                press("arrow_down")
+                press("enter")
+                if self.shell.state != MENU or self.menus.visible != MENU:
+                    raise RuntimeError("Pause menu did not return to the main menu")
+                press("enter")
+                if self.shell.state != PLAYING or self.menus.visible is not None:
+                    raise RuntimeError("Play did not restart the game from the main menu")
+                self._on_escape()
+                self._on_escape()
+            finally:
+                set_live_settings(original)
+                self._settings_file = saved_path
+                self.shell = Shell(MENU)
+                self.menus.hide_all()
+                self.hud.set_visible(True)
+                self._apply_draw_distance()
+                self._apply_audio_volumes()
+                self._apply_fps_cap()
+                self.streaming.preload(self.car.get_state().position)
+                self.traffic.preload(
+                    self.car.get_state().position, self.streaming.loaded_coords()
+                )
+                self.input.clear()
+
+        self._shell_test_info = {
+            "settings_fields_round_tripped": len(fields(Settings)),
+            "display_modes_checked": 3,
+            "settings_rows_checked": 7,
+            "shell_states_checked": 4,
+            "audio_sounds_loaded": self.audio.loaded,
+        }
+
     def start_benchmark(self, seconds: float, out_path: Path | None = None) -> None:
         """Measure frame times for `seconds` (after a warm-up), save the result, then quit."""
         clock = ClockObject.getGlobalClock()
@@ -676,7 +1324,9 @@ class GameApp(ShowBase):
         return {
             "version": __version__,
             "window": [self.settings.width, self.settings.height],
+            "display_mode": self.settings.display_mode,
             "fps_cap": self.settings.fps_cap,
+            "draw_distance": self.settings.draw_distance,
             "frames": len(ms),
             "avg_frame_ms": round(statistics.fmean(ms), 3),
             "median_frame_ms": round(statistics.median(ms), 3),
@@ -694,7 +1344,12 @@ class GameApp(ShowBase):
 
 def run(self_test: bool = False, benchmark: float = 0.0, benchmark_out: Path | None = None) -> int:
     """Start the application and return a process exit code."""
-    app = GameApp(load_settings(), self_test=self_test)
+    if self_test:
+        # The self-test has no window and needs no sound device.
+        loadPrcFileData("", "audio-library-name null\n")
+    app = GameApp(
+        load_settings(), self_test=self_test, start_in_game=benchmark > 0
+    )
     if self_test:
         try:
             app.taskMgr.step()

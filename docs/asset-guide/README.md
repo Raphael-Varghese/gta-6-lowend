@@ -5,6 +5,8 @@ This file lists every asset under `assets/`. Add one row before a new asset ente
 | File | Type | Source | License | Notes |
 | --- | --- | --- | --- | --- |
 | `assets/models/car.glb` | Model | Made by this project with `tools/make_car_glb.py` | MIT (same as this repository) | Low-poly test car: boxes and cylinders only, no textures. 46 KB, 656 triangles. |
+| `assets/audio/music_loop.wav` | Audio | Made by this project with `tools/make_audio.py` | MIT (same as this repository) | 8 second looping chord pad for the shell and menus. Synthesized sine waves, no samples. 22050 Hz mono 16-bit, 352,844 bytes. |
+| `assets/audio/ui_click.wav` | Audio | Made by this project with `tools/make_audio.py` | MIT (same as this repository) | Short menu click. Synthesized sine wave, no samples. 22050 Hz mono 16-bit, 3,350 bytes. |
 
 ## Assets made in code
 
@@ -20,3 +22,11 @@ python tools/make_car_glb.py
 ```
 
 The script rewrites `assets/models/car.glb` with the same geometry. Edit the script, not the `.glb` file directly.
+
+## Rebuilding the audio files
+
+```bash
+python tools/make_audio.py
+```
+
+The script rewrites `assets/audio/music_loop.wav` and `assets/audio/ui_click.wav` with the same sound. Edit the script, not the `.wav` files directly.

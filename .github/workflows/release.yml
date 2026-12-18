@@ -75,22 +75,22 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Stage 7: Traffic"
+          name: "v${{ steps.version.outputs.version }} - Stage 8: Game Shell"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Stage 7 (M6): lane-following traffic cars on the road graph.
+            Stage 8 (M7): game shell with a main menu, pause menu, and settings screen.
 
-            - Traffic cars drive on the right-hand lanes of the 100 m road grid, 3 m from the road centre line. A straight lane leg is 88 m between junctions. At a junction a car goes straight (12 m) or follows a smooth curved path to the right or left lane. No car makes a U-turn.
-            - Each car drives at 10 to 15 m/s and slows down behind another traffic car in the same lane. Up to 12 cars are active at once. Each car is a low-poly mesh of 11 boxes (body, cabin, window band, four wheels, headlights, taillights) with 132 triangles.
-            - Cars spawn on loaded road chunks 55 to 130 m from the player, at least 16 m apart. At most one new car spawns every 0.5 s while the count is below the cap. At the start and after a reset, the ring fills at once.
-            - A car is removed when it is more than 190 m from the player or when the road chunk under it is unloaded. Removed cars are taken out of the scene in the same update.
-            - Traffic uses seeded random numbers and needs no extra threads or Bullet bodies. The traffic update took about 0.05 ms at the median and 0.11 ms at the 95th percentile in a 10.8 km drive test on Linux. Traffic cars have no collision with the player car in this stage.
-            - The HUD now shows the traffic count on its own line. `benchmark.json` now also includes `traffic_cars` and `traffic_update_max_ms`.
-            - Use `--self-test` to build the scene without a window and run headless checks: city layout, streaming, a 10.8 km drive leak check, traffic checks (36 junction paths stay inside the intersection and join the lanes, 12 cars spawn on right-hand lanes 55 to 130 m away and at least 16 m apart, all cars move at least 15 m in 3 simulated seconds without leaving the road or jumping, a 400 m jump removes the old cars and spawns new ones near the player), streamed building and lamp collision, plus driving, braking, handbrake, steering, and reset. Returns exit code 0 on success.
-            - Use `--benchmark` to measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. `--version` prints the version.
+            - The game opens on a main menu with Play, Settings, and Quit. Esc pauses a drive and freezes the car, traffic, and world streaming. The pause menu has Resume, Settings, Main Menu, and Quit.
+            - The settings screen changes resolution (1024 x 576 to 1920 x 1200), display mode (Windowed, Borderless, Fullscreen), FPS cap (30, 60, 90, 120, 144, or Uncapped), draw distance (100 to 300 m), and master, music, and effects volume in 10% steps.
+            - Every change takes effect at once and is saved to `%USERPROFILE%\.gta6lowend\settings.json`. Bad values are clamped to safe limits. A settings file from v0.7.0 or earlier moves its old fullscreen flag to the new display mode field.
+            - Resolution and display mode change the window properties and center the windowed game. The FPS cap limits or uncaps the game clock. Draw distance sets streaming distance culling. Master volume multiplies the music and effects volumes.
+            - A short generated music loop and a menu click make the volume settings audible. No outside audio assets are used. Engine and traffic audio come in a later stage.
+            - Menus work with the mouse and the keyboard: Up/Down selects, Left/Right changes a setting, Enter or Space chooses, and Esc goes back. The HUD is hidden behind menus. The cursor is shown in menus and hidden while driving.
+            - Use `--self-test` to build the scene without a window and run headless checks. It now also checks the shell: state changes, window properties for all three display modes, FPS cap clock mode, all settings changed through the real settings screen and saved, bad-value clamping, old settings migration, actual draw-distance culling at 100 m and 300 m, audio gains and sound handles, mouse commands, and a paused game loop that does not run. Returns exit code 0 on success. The self-test uses a silent audio backend and a temporary settings file.
+            - Use `--benchmark` to start in the game directly and measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. The result also includes `display_mode` and `draw_distance`. `--version` prints the version.
 
-            Pedestrians, traffic collision, and audio come in later stages.
+            Pedestrians, traffic collision, and driving audio come in later stages.
 
             The attached `GTA6LowEnd.exe` is a single-file Windows executable built with PyInstaller and Panda3D.
           files: dist/GTA6LowEnd.exe

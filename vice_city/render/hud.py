@@ -10,7 +10,7 @@ from ..vehicle.car import speed_kmh
 
 CONTROLS_LINE = (
     "W/S or Up/Down: throttle and brake/reverse    A/D or Left/Right: steer    "
-    "Space: handbrake    R: reset    Esc: quit"
+    "Space: handbrake    R: reset    Esc: pause"
 )
 
 
@@ -19,21 +19,26 @@ class Hud:
 
     def __init__(self, showbase) -> None:
         font_args = {"align": TextNode.ALeft, "shadow": (0, 0, 0, 0.6)}
-        OnscreenText(
-            text=f"{APP_NAME} v{__version__} - {__stage__}",
-            pos=(0.04, -0.05),
-            scale=0.042,
-            fg=(1.0, 0.80, 0.88, 1.0),
-            parent=showbase.a2dTopLeft,
-            **font_args,
+        self._nodes = []
+        self._nodes.append(
+            OnscreenText(
+                text=f"{APP_NAME} v{__version__} - {__stage__}",
+                pos=(0.04, -0.05),
+                scale=0.042,
+                fg=(1.0, 0.80, 0.88, 1.0),
+                parent=showbase.a2dTopLeft,
+                **font_args,
+            )
         )
-        OnscreenText(
-            text=CONTROLS_LINE,
-            pos=(0.04, -0.105),
-            scale=0.030,
-            fg=(0.90, 0.94, 1.0, 1.0),
-            parent=showbase.a2dTopLeft,
-            **font_args,
+        self._nodes.append(
+            OnscreenText(
+                text=CONTROLS_LINE,
+                pos=(0.04, -0.105),
+                scale=0.030,
+                fg=(0.90, 0.94, 1.0, 1.0),
+                parent=showbase.a2dTopLeft,
+                **font_args,
+            )
         )
         self.fps_text = OnscreenText(
             text="FPS: --",
@@ -43,6 +48,7 @@ class Hud:
             parent=showbase.a2dTopLeft,
             **font_args,
         )
+        self._nodes.append(self.fps_text)
         self.world_text = OnscreenText(
             text="Chunks: --",
             pos=(0.04, -0.222),
@@ -51,6 +57,7 @@ class Hud:
             parent=showbase.a2dTopLeft,
             **font_args,
         )
+        self._nodes.append(self.world_text)
         self.traffic_text = OnscreenText(
             text="Traffic: -- cars",
             pos=(0.04, -0.279),
@@ -59,6 +66,7 @@ class Hud:
             parent=showbase.a2dTopLeft,
             **font_args,
         )
+        self._nodes.append(self.traffic_text)
         self.speed_text = OnscreenText(
             text="0 km/h",
             pos=(0.06, 0.08),
@@ -68,6 +76,15 @@ class Hud:
             align=TextNode.ALeft,
             parent=showbase.a2dBottomLeft,
         )
+        self._nodes.append(self.speed_text)
+
+    def set_visible(self, visible: bool) -> None:
+        """Show the HUD while driving and hide it behind the menu screens."""
+        for node in self._nodes:
+            if visible:
+                node.show()
+            else:
+                node.hide()
 
     def set_speed(self, speed_ms: float) -> None:
         """Show the absolute speed in km/h."""
