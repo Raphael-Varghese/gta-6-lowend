@@ -48,6 +48,17 @@ Stage 7 (M6) adds lane-following traffic cars on the road graph. Code: `vice_cit
 
 The 10.8 km drive had one traffic update outlier of 24.4 ms (and one of 4.1 ms in the 46 m/s drive). A separate run showed these spikes happen without a spawn, removal, or Python garbage collection in the update. They match operating-system scheduling pauses while the chunk worker thread builds chunks on the shared Linux VM. Typical updates stay well below 0.5 ms.
 
+## Windows build check (GitHub Actions, v0.7.0)
+
+| Check | Result |
+| --- | --- |
+| Python self-test on Windows (`python main.py --self-test`) | passed (6 s step time) |
+| EXE build | passed |
+| EXE self-test smoke test (`GTA6LowEnd.exe --self-test`) | passed (10 s step time) |
+| Release | v0.7.0 published with `GTA6LowEnd.exe` (63,615,161 bytes) |
+
+An earlier Windows run stalled in the EXE smoke test step before a timeout was in place. The workflow now runs the Python self-test on Windows first and limits the EXE smoke test to 180 seconds.
+
 ## Not checked
 
 - Frame time and memory on the target laptop were not measured. Run `GTA6LowEnd.exe --benchmark 30` on the target laptop and look at `traffic_cars`, `traffic_update_max_ms`, `avg_frame_ms`, and `max_frame_ms`.
