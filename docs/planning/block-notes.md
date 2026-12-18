@@ -1,6 +1,6 @@
 # M3 City Block Notes
 
-Stage 4 (M3) adds one hand-built city block in `vice_city/world/block.py`. It is one fixed chunk; streaming comes in M4.
+Stage 4 (M3) added one hand-built city block in `vice_city/world/block.py`. It was one fixed chunk; stage 5 (M4) replaced it with `vice_city/world/chunk.py` and `vice_city/world/streaming.py`. This file stays as the M3 record.
 
 ## Layout (metres, +Y north)
 

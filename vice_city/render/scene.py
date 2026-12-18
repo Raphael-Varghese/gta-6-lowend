@@ -1,11 +1,13 @@
-"""Test scene: sky, flat ground, the city block, one GLB car model, and lights."""
+"""Scene base: sky, flat ground, one GLB car model, and lights.
+
+The city itself comes from `vice_city.world.streaming.StreamingWorld`.
+"""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 import gltf
-from panda3d.bullet import BulletWorld
 from panda3d.core import (
     AmbientLight,
     CardMaker,
@@ -18,7 +20,6 @@ from panda3d.core import (
 )
 
 from ..paths import asset_path
-from ..world.block import CityBlock
 
 SKY_COLOR = (0.98, 0.71, 0.58, 1.0)
 GROUND_HALF_SIZE = 4000.0
@@ -28,10 +29,9 @@ CAR_MODEL = ("models", "car.glb")
 
 @dataclass
 class TestScene:
-    """Handles to the nodes of the test scene and its geometry counts."""
+    """Handles to the nodes of the base scene and its geometry counts."""
 
     ground: NodePath
-    block: CityBlock
     car_model: NodePath
     triangles: int
 
@@ -84,19 +84,18 @@ def _build_car_model(render: NodePath) -> NodePath:
     return car
 
 
-def build_test_scene(showbase, world: BulletWorld) -> TestScene:
-    """Build the test scene under `showbase.render` and return its handles.
+def build_test_scene(showbase) -> TestScene:
+    """Build the base scene under `showbase.render` and return its handles.
 
-    The city block adds its static collision bodies to `world`. The car model
-    is returned unattached so the vehicle can parent it to the physics chassis.
+    The car model is returned unattached so the vehicle can parent it to the
+    physics chassis.
     """
     render = showbase.render
     showbase.setBackgroundColor(*SKY_COLOR)
 
     _build_lighting(render)
     ground = _build_ground(render)
-    block = CityBlock(render, world)
     car_model = _build_car_model(render)
 
     triangles = count_triangles(render)
-    return TestScene(ground=ground, block=block, car_model=car_model, triangles=triangles)
+    return TestScene(ground=ground, car_model=car_model, triangles=triangles)

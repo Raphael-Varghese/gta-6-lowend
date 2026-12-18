@@ -6,11 +6,13 @@ An independent personal project exploring an open-world, Vice City-inspired 3D d
 
 ## Project Status
 
-**Stage 4 complete: city block (M3)**
+**Stage 5 complete: world streaming and LOD (M4)**
 
-Version 0.4.0 adds one hand-built city block around the car. It has a main road and a cross road with dashed centre lines, raised sidewalks, eight colored buildings with window bands, and twenty lamp posts. The car uses a Bullet raycast vehicle with four wheels, rear-wheel drive, brakes, a handbrake, and steering that reduces at speed. Sidewalks, building walls, and lamp poles have Bullet collision, so the car climbs the curb, stops at walls, and stops at lamp posts. A follow camera stays behind the car. The screen shows the speed in km/h, the frame rate, and the frame time.
+Version 0.5.0 streams a city of 100 m chunks around the car. Each chunk has roads with dashed centre lines, raised sidewalks, four colored buildings, and twelve lamp posts. A 3x3 grid of chunks loads around the car. A background thread builds chunk meshes ahead of time, and the main thread attaches finished chunks within a small frame budget. Each chunk switches between a detailed near mesh and a simple far mesh at 120 m, and loaded chunks farther than 200 m are hidden. Chunks that leave the 3x3 grid are removed from the scene and from the Bullet world.
 
-World streaming, more city, traffic, and audio are not in the game yet; they come in the next stages.
+The car uses a Bullet raycast vehicle with four wheels, rear-wheel drive, brakes, a handbrake, and steering that reduces at speed. Sidewalks, building walls, and lamp poles have Bullet collision, so the car climbs the curb, stops at walls, and stops at lamp posts. A follow camera stays behind the car. The screen shows the speed in km/h, the FPS counter, the frame time, and the chunk streaming counts.
+
+Traffic, pedestrians, and audio are not in the game yet; they come in the next stages.
 
 ### Controls
 
@@ -111,7 +113,7 @@ gta-6-lowend/
 3. Rendering prototype: test scene and render budget. (done, v0.2.0)
 4. Vehicle physics and camera systems: driving. (done, v0.3.0)
 5. City environment: one hand-built block with collision. (done, v0.4.0)
-6. World streaming and LOD.
+6. World streaming and LOD: 3x3 streamed chunks. (done, v0.5.0)
 7. City population: traffic, pedestrians, and AI.
 8. Missions and gameplay systems.
 9. Audio, HUD, menus, and presentation.
@@ -133,12 +135,12 @@ python main.py
 Options:
 
 - `python main.py --version` prints the version.
-- `python main.py --self-test` builds the scene without a window, runs a short driving check (throttle, brake, handbrake, steering, reset, building collision, lamp collision), quits, and returns exit code 0.
+- `python main.py --self-test` builds the scene without a window, runs short streaming checks (3x3 chunk grid, LOD counts, distance culling, border crossing) and driving checks (throttle, brake, handbrake, steering, reset, building collision, lamp collision), quits, and returns exit code 0.
 - `python main.py --benchmark` opens the window, measures frame times for 10 seconds after a 1 second warm-up, saves `benchmark.json` in the user settings folder, prints the result, and quits. Add a number to change the time, for example `--benchmark 30`. Use `--benchmark-out FILE` to save to another file.
 
 ### Windows executable
 
-Each version has a single-file Windows executable, `GTA6LowEnd.exe`, on the GitHub Releases page. The current version is v0.4.0 (Stage 4). The executable is built on a Windows runner by `.github/workflows/release.yml`.
+Each version has a single-file Windows executable, `GTA6LowEnd.exe`, on the GitHub Releases page. The current version is v0.5.0 (Stage 5). The executable is built on a Windows runner by `.github/workflows/release.yml`.
 
 To measure frame time on the target laptop, run `GTA6LowEnd.exe --benchmark` and read `benchmark.json` in `%USERPROFILE%\.gta6lowend\`.
 

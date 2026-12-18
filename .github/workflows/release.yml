@@ -59,21 +59,23 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Stage 4: City block"
+          name: "v${{ steps.version.outputs.version }} - Stage 5: World streaming and LOD"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Stage 4 (M3): one hand-built city block.
+            Stage 5 (M4): world streaming and level of detail.
 
-            - Adds one hand-built city block: a main road and a cross road with dashed centre lines, raised sidewalks, eight colored buildings with window bands, and twenty lamp posts.
-            - Adds static Bullet collision for the car: sidewalks, building walls, and lamp poles. The car climbs the curb, stops at walls, and stops at lamp posts.
-            - The car now spawns on the main road at (0, -20) and faces the cross road.
-            - Keeps stage 3 driving: Bullet raycast car, follow camera, keyboard controls, speed HUD, FPS counter, frame time.
-            - Use `--self-test` to build the scene without a window and run a headless check: driving, braking, handbrake, steering, reset, plus building and lamp collision. Returns exit code 0 on success.
-            - Use `--benchmark` to measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. Use `--benchmark-out FILE` to pick the file.
+            - The city is now a grid of 100 m chunks. Each chunk has roads with dashed centre lines, raised sidewalks, four colored buildings, and twelve lamp posts.
+            - A 3x3 grid of chunks loads around the car. Chunks outside that grid are removed from the scene and from the Bullet world.
+            - A background thread builds chunk meshes and collider lists. The main thread only attaches finished chunks (at most 4 per frame). A wider prefetch ring is built ahead so crossing a chunk border does not wait.
+            - Each chunk has two levels of detail: a near mesh (about 1,644 triangles: window bands, roof caps, markings, lamps) and a far mesh (132 triangles: roads, sidewalks, plain building boxes). The switch happens at 120 m with a 5 m hysteresis band.
+            - Distance culling: loaded chunks farther than 200 m from the car are hidden.
+            - The HUD shows loaded chunks, near/far counts, culled chunks, and the car's chunk coordinate.
+            - Use `--self-test` to build the scene without a window and run headless checks: chunk grid, LOD counts, distance culling, border crossing timing, streamed building and lamp collision, plus driving, braking, handbrake, steering, reset. Returns exit code 0 on success.
+            - Use `--benchmark` to measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. The file now includes `chunks_loaded` and `streaming_update_max_ms`.
             - Includes `--version` to print the version.
 
-            The block is one fixed area; streaming, more city, traffic, and audio come in later stages.
+            Traffic, pedestrians, and audio come in later stages.
 
             The attached `GTA6LowEnd.exe` is a single-file Windows executable built with PyInstaller and Panda3D.
           files: dist/GTA6LowEnd.exe

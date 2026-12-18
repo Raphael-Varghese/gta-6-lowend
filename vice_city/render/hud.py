@@ -1,4 +1,4 @@
-"""2D overlay: stage line, controls help, FPS counter, and speed."""
+"""2D overlay: stage line, controls help, FPS counter, chunk stats, and speed."""
 
 from __future__ import annotations
 
@@ -43,6 +43,14 @@ class Hud:
             parent=showbase.a2dTopLeft,
             **font_args,
         )
+        self.world_text = OnscreenText(
+            text="Chunks: --",
+            pos=(0.04, -0.222),
+            scale=0.040,
+            fg=(0.80, 0.90, 1.0, 1.0),
+            parent=showbase.a2dTopLeft,
+            **font_args,
+        )
         self.speed_text = OnscreenText(
             text="0 km/h",
             pos=(0.06, 0.08),
@@ -56,3 +64,11 @@ class Hud:
     def set_speed(self, speed_ms: float) -> None:
         """Show the absolute speed in km/h."""
         self.speed_text.setText(f"{speed_kmh(speed_ms):.0f} km/h")
+
+    def set_world_stats(self, stats) -> None:
+        """Show chunk streaming counts and the car's current chunk."""
+        ci, cj = stats.center_chunk
+        self.world_text.setText(
+            f"Chunks: {stats.loaded} loaded ({stats.near} near / {stats.far} far, "
+            f"{stats.hidden} culled)   chunk ({ci}, {cj})"
+        )
