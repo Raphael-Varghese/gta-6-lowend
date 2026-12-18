@@ -69,6 +69,6 @@ class Hud:
         """Show chunk streaming counts and the car's current chunk."""
         ci, cj = stats.center_chunk
         self.world_text.setText(
-            f"Chunks: {stats.loaded} loaded ({stats.near} near / {stats.far} far, "
-            f"{stats.hidden} culled)   chunk ({ci}, {cj})"
+            f"Chunks: {stats.loaded} ({stats.near} near / {stats.far} far, "
+            f"{stats.hidden} culled)   Buildings: {stats.buildings}   chunk ({ci}, {cj})"
         )

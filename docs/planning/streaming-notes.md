@@ -5,7 +5,7 @@ Stage 5 (M4) replaces the single fixed block with a grid of streamed chunks. Cod
 ## How it works
 
 - **Chunk grid.** Chunk `(i, j)` covers `x in [i*100, (i+1)*100]`, `y in [j*100, (j+1)*100]`. It owns the vertical road centred on its west edge (`x = i*100`), the horizontal road centred on its south edge (`y = j*100`), and the intersection at its south-west corner. Roads therefore tile without overlaps or gaps.
-- **Chunk contents.** 12 m roads with yellow dashes, 3.5 m raised sidewalks, four 32 x 30 m buildings with window bands and roof caps, and twelve lamp posts. Building heights and colors shift with the chunk coordinate from a fixed palette and height list, so the city looks varied while staying hand-built.
+- **Chunk contents.** 12 m roads with yellow dashes, 3.5 m raised sidewalks, buildings and plazas, and twelve lamp posts. Since Stage 6 (v0.6.0), buildings come from the seeded generator in `city_generator.py`; see `procedural-notes.md`. The numbers below are from Stage 5.
 - **Load area.** `load_radius = 1` loads a 3x3 grid around the chunk that holds the car. Set `load_radius = 2` for 5x5.
 - **Background loading.** A worker thread runs `build_chunk_data` and `make_boxes`, which only build plain data and standalone meshes (no scene graph, no Bullet). The main thread drains finished chunks from a queue, attaches at most `max_attach_per_frame` (4) per frame, adds the Bullet colliders, and sets LOD and visibility.
 - **Prefetch.** A ring of `prefetch_radius = 2` (5x5) is built ahead of time, so chunks that enter the 3x3 area on a border crossing are usually already built.

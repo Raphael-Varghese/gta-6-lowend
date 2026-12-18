@@ -6,11 +6,13 @@ An independent personal project exploring an open-world, Vice City-inspired 3D d
 
 ## Project Status
 
-**Stage 5 complete: world streaming and LOD (M4)**
+**Stage 6 complete: procedural city (M5)**
 
-Version 0.5.0 streams a city of 100 m chunks around the car. Each chunk has roads with dashed centre lines, raised sidewalks, four colored buildings, and twelve lamp posts. A 3x3 grid of chunks loads around the car. A background thread builds chunk meshes ahead of time, and the main thread attaches finished chunks within a small frame budget. Each chunk switches between a detailed near mesh and a simple far mesh at 120 m, and loaded chunks farther than 200 m are hidden. Chunks that leave the 3x3 grid are removed from the scene and from the Bullet world.
+Version 0.6.0 builds the city from a seed. Each chunk has one city block inside its sidewalks, split into four lots. A per-chunk random number stream seeded from the world seed and the chunk coordinate places one or two buildings on each lot, or leaves a low plaza. Buildings pick a pastel color, window bands on the two facades that face the roads, and a height that falls with distance from the city centre, so tall towers cluster near the origin and lower buildings stand farther out. The same chunk always gets the same buildings, and a different world seed gives a different city. Roads, sidewalks, and twelve lamp posts stay fixed per chunk.
 
-The car uses a Bullet raycast vehicle with four wheels, rear-wheel drive, brakes, a handbrake, and steering that reduces at speed. Sidewalks, building walls, and lamp poles have Bullet collision, so the car climbs the curb, stops at walls, and stops at lamp posts. A follow camera stays behind the car. The screen shows the speed in km/h, the FPS counter, the frame time, and the chunk streaming counts.
+The city still streams as 100 m chunks: a 3x3 grid around the car, a background thread that builds chunk meshes ahead of time, at most 4 attached chunks per frame, a near/far mesh switch at 120 m, and distance culling at 200 m. Chunks that leave the 3x3 grid are removed from the scene and from the Bullet world.
+
+The car uses a Bullet raycast vehicle with four wheels, rear-wheel drive, brakes, a handbrake, and steering that reduces at speed. Sidewalks, building walls, and lamp poles have Bullet collision, so the car climbs the curb, stops at walls, and stops at lamp posts. A follow camera stays behind the car. The screen shows the speed in km/h, the FPS counter, the frame time, the loaded chunk counts, and the loaded building count.
 
 Traffic, pedestrians, and audio are not in the game yet; they come in the next stages.
 
@@ -114,10 +116,11 @@ gta-6-lowend/
 4. Vehicle physics and camera systems: driving. (done, v0.3.0)
 5. City environment: one hand-built block with collision. (done, v0.4.0)
 6. World streaming and LOD: 3x3 streamed chunks. (done, v0.5.0)
-7. City population: traffic, pedestrians, and AI.
-8. Missions and gameplay systems.
-9. Audio, HUD, menus, and presentation.
-10. Optimization and packaging.
+7. Procedural city: seeded building placement over many streamed chunks. (done, v0.6.0)
+8. City population: traffic, pedestrians, and AI.
+9. Missions and gameplay systems.
+10. Audio, HUD, menus, and presentation.
+11. Optimization and packaging.
 
 Each milestone depends on testing the previous one. The complete feature set is not expected to exist in the first playable build.
 
@@ -135,12 +138,12 @@ python main.py
 Options:
 
 - `python main.py --version` prints the version.
-- `python main.py --self-test` builds the scene without a window, runs short streaming checks (3x3 chunk grid, LOD counts, distance culling, border crossing) and driving checks (throttle, brake, handbrake, steering, reset, building collision, lamp collision), quits, and returns exit code 0.
+- `python main.py --self-test` builds the scene without a window, runs short city layout checks (same seed and chunk give the same layout, lots stay inside the block and do not overlap, variety across 9 x 9 chunks), streaming checks (3x3 chunk grid, LOD counts, distance culling, border crossing, a 10.8 km leak check), and driving checks (throttle, brake, handbrake, steering, reset, building collision, lamp collision), quits, and returns exit code 0.
 - `python main.py --benchmark` opens the window, measures frame times for 10 seconds after a 1 second warm-up, saves `benchmark.json` in the user settings folder, prints the result, and quits. Add a number to change the time, for example `--benchmark 30`. Use `--benchmark-out FILE` to save to another file.
 
 ### Windows executable
 
-Each version has a single-file Windows executable, `GTA6LowEnd.exe`, on the GitHub Releases page. The current version is v0.5.0 (Stage 5). The executable is built on a Windows runner by `.github/workflows/release.yml`.
+Each version has a single-file Windows executable, `GTA6LowEnd.exe`, on the GitHub Releases page. The current version is v0.6.0 (Stage 6). The executable is built on a Windows runner by `.github/workflows/release.yml`.
 
 To measure frame time on the target laptop, run `GTA6LowEnd.exe --benchmark` and read `benchmark.json` in `%USERPROFILE%\.gta6lowend\`.
 

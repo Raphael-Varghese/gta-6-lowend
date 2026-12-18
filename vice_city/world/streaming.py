@@ -1,4 +1,4 @@
-"""Stage 5 (M4): stream chunks around the car, with LOD levels and distance culling.
+"""Stream chunks around the car, with LOD levels, distance culling and a seeded city layout.
 
 - A background thread builds chunk data (pure Python, no scene graph).
 - The main thread attaches at most `max_attach_per_frame` chunks per frame.
@@ -25,6 +25,7 @@ from panda3d.core import NodePath, Vec3
 
 from ..render.shapes import make_boxes
 from .chunk import build_chunk_data, chunk_center, chunk_for_point
+from .city_generator import CITY_SEED
 
 LOD_NEAR = "near"
 LOD_FAR = "far"
@@ -41,6 +42,8 @@ class StreamingStats:
     hidden: int = 0
     attached_this_frame: int = 0
     pending: int = 0
+    ready: int = 0  # prefetched chunks built and waiting to attach
+    buildings: int = 0  # buildings in the loaded chunks (plazas not counted)
 
 
 @dataclass
@@ -51,6 +54,7 @@ class BuiltChunk:
     near_np: NodePath
     far_np: NodePath
     colliders: list[tuple[str, tuple[float, float, float], tuple[float, float, float]]]
+    buildings: int = 0
 
 
 @dataclass
@@ -62,6 +66,7 @@ class LoadedChunk:
     colliders: list[NodePath]
     lod: str | None = None
     visible: bool = True
+    buildings: int = 0
 
 
 class StreamingWorld:
@@ -78,9 +83,11 @@ class StreamingWorld:
         lod_hysteresis: float = 5.0,
         view_distance: float = 200.0,
         max_attach_per_frame: int = 4,
+        seed: int = CITY_SEED,
     ) -> None:
         self.root = parent.attachNewNode("world_chunks")
         self.world = world
+        self.seed = seed
         self.load_radius = load_radius
         self.prefetch_radius = max(prefetch_radius, load_radius)
         self.lod_near_distance = lod_near_distance
@@ -108,12 +115,13 @@ class StreamingWorld:
             if coord is None:
                 break
             try:
-                data = build_chunk_data(coord[0], coord[1])
+                data = build_chunk_data(coord[0], coord[1], self.seed)
                 built = BuiltChunk(
                     coord=coord,
                     near_np=make_boxes("near", data.near_boxes),
                     far_np=make_boxes("far", data.far_boxes),
                     colliders=data.colliders,
+                    buildings=data.buildings,
                 )
             except Exception as exc:  # keep the worker alive; report on the main thread
                 built = exc
@@ -206,6 +214,7 @@ class StreamingWorld:
         for chunk in self._loaded.values():
             self._update_visual(chunk, fx, fy)
             stats.loaded += 1
+            stats.buildings += chunk.buildings
             if not chunk.visible:
                 stats.hidden += 1
             elif chunk.lod == LOD_NEAR:
@@ -213,6 +222,7 @@ class StreamingWorld:
             else:
                 stats.far += 1
         stats.pending = len(self._pending)
+        stats.ready = len(self._ready)
         self.stats = stats
 
         elapsed_ms = (time.perf_counter() - start) * 1000.0
@@ -246,15 +256,15 @@ class StreamingWorld:
 
     # -- internals ---------------------------------------------------------
 
-    @staticmethod
-    def _build_now(i: int, j: int) -> BuiltChunk:
+    def _build_now(self, i: int, j: int) -> BuiltChunk:
         """Build a chunk on the main thread (fallback for the chunk under the car)."""
-        data = build_chunk_data(i, j)
+        data = build_chunk_data(i, j, self.seed)
         return BuiltChunk(
             coord=(i, j),
             near_np=make_boxes("near", data.near_boxes),
             far_np=make_boxes("far", data.far_boxes),
             colliders=data.colliders,
+            buildings=data.buildings,
         )
 
     def _attach(self, built: BuiltChunk, fx: float, fy: float) -> None:
@@ -275,7 +285,14 @@ class StreamingWorld:
             self.world.attachRigidBody(node)
             colliders.append(col_np)
 
-        chunk = LoadedChunk(coord=coord, node=chunk_np, near=near_np, far=far_np, colliders=colliders)
+        chunk = LoadedChunk(
+            coord=coord,
+            node=chunk_np,
+            near=near_np,
+            far=far_np,
+            colliders=colliders,
+            buildings=built.buildings,
+        )
         self._loaded[coord] = chunk
         self._update_visual(chunk, fx, fy)
 

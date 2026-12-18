@@ -59,20 +59,21 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Stage 5: World streaming and LOD"
+          name: "v${{ steps.version.outputs.version }} - Stage 6: Procedural city"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Stage 5 (M4): world streaming and level of detail.
+            Stage 6 (M5): procedural city layout with seeded building placement.
 
-            - The city is now a grid of 100 m chunks. Each chunk has roads with dashed centre lines, raised sidewalks, four colored buildings, and twelve lamp posts.
-            - A 3x3 grid of chunks loads around the car. Chunks outside that grid are removed from the scene and from the Bullet world.
-            - A background thread builds chunk meshes and collider lists. The main thread only attaches finished chunks (at most 4 per frame). A wider prefetch ring is built ahead so crossing a chunk border does not wait.
-            - Each chunk has two levels of detail: a near mesh (about 1,644 triangles: window bands, roof caps, markings, lamps) and a far mesh (132 triangles: roads, sidewalks, plain building boxes). The switch happens at 120 m with a 5 m hysteresis band.
-            - Distance culling: loaded chunks farther than 200 m from the car are hidden.
-            - The HUD shows loaded chunks, near/far counts, culled chunks, and the car's chunk coordinate.
-            - Use `--self-test` to build the scene without a window and run headless checks: chunk grid, LOD counts, distance culling, border crossing timing, streamed building and lamp collision, plus driving, braking, handbrake, steering, reset. Returns exit code 0 on success.
-            - Use `--benchmark` to measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. The file now includes `chunks_loaded` and `streaming_update_max_ms`.
+            - Each chunk now holds one seeded city block. A per-chunk random number stream, seeded from the world seed (`CITY_SEED`) and the chunk coordinate, splits the block into four lots and places buildings on them.
+            - A lot holds one building, two narrower buildings side by side (35% chance), or a low green plaza (7% chance). Every lot keeps a 1.5 m gap to the sidewalk and to the lot edge.
+            - Building heights fall with distance from the city centre: about 10 to 24 m far out, and taller with tower stretches near the origin, capped at 90 m. Buildings per chunk range from 2 to 7.
+            - Each building picks a color from the 8-color pastel palette, window bands on the two facades that face the nearest roads (capped at 9 bands per facade), and a roof cap. Roads, sidewalks, and twelve lamp posts stay fixed per chunk.
+            - The same seed and chunk always give the same buildings. A different world seed gives a different city.
+            - Each building and plaza gets a Bullet box collider. Streaming is unchanged: 3x3 loaded grid, background thread with a wider prefetch ring, at most 4 attaches per frame, near/far LOD at 120 m, distance culling at 200 m.
+            - The HUD now also shows the number of buildings in the loaded chunks.
+            - Use `--self-test` to build the scene without a window and run headless checks: layout determinism, lot bounds and gaps, layout variety over 9 x 9 chunks, 3x3 streaming, LOD counts, distance culling, border crossing timing, a 10.8 km drive leak check (5 minutes at 36 m/s), streamed building and lamp collision, plus driving, braking, handbrake, steering, reset. Returns exit code 0 on success.
+            - Use `--benchmark` to measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. The file now also includes `buildings_loaded`.
             - Includes `--version` to print the version.
 
             Traffic, pedestrians, and audio come in later stages.

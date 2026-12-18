@@ -1,10 +1,14 @@
-"""One streamed city chunk: a 100 m grid cell with roads, sidewalks, buildings, lamps.
+"""One streamed city chunk: a 100 m grid cell with roads, sidewalks, procedural buildings, lamps.
 
 Chunk (i, j) covers x in [i*S, (i+1)*S] and y in [j*S, (j+1)*S]. It owns the
 vertical road centred on its west edge (x = i*S) and the horizontal road
 centred on its south edge (y = j*S). The intersection at the south-west corner
 (i*S, j*S) is also owned by this chunk, so road segments tile without overlaps
 or gaps.
+
+Buildings and plazas come from `city_generator.generate_buildings`, which
+places them on a seeded 2 x 2 lot grid inside the block interior. Road
+geometry and lamp posts are fixed per chunk.
 
 `build_chunk_data` is pure Python and does not touch the scene graph or Bullet,
 so a worker thread can call it in the background.
@@ -15,11 +19,14 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 
+from .city_generator import CITY_SEED, PALETTE, generate_buildings
+
 CHUNK_SIZE = 100.0
 ROAD_HALF_WIDTH = 6.0
 ROAD_THICKNESS = 0.05
 SIDEWALK_WIDTH = 3.5
 SIDEWALK_HEIGHT = 0.15
+BLOCK_MARGIN = ROAD_HALF_WIDTH + SIDEWALK_WIDTH  # 9.5 m from the chunk origin to the block interior
 
 # -- colours ---------------------------------------------------------------
 
@@ -29,26 +36,10 @@ SIDEWALK_COLOR = (0.55, 0.55, 0.58, 1.0)
 WINDOW_COLOR = (0.18, 0.28, 0.40, 1.0)
 LAMP_POLE_COLOR = (0.22, 0.24, 0.28, 1.0)
 LAMP_HEAD_COLOR = (1.0, 0.90, 0.58, 1.0)
+PLAZA_COLOR = (0.50, 0.68, 0.46, 1.0)
 
-PALETTE = (
-    (0.93, 0.55, 0.60, 1.0),  # pink
-    (0.98, 0.78, 0.45, 1.0),  # amber
-    (0.45, 0.75, 0.72, 1.0),  # teal
-    (0.62, 0.55, 0.80, 1.0),  # lavender
-    (0.95, 0.68, 0.52, 1.0),  # coral
-    (0.80, 0.86, 0.72, 1.0),  # mint
-    (0.90, 0.86, 0.80, 1.0),  # cream
-    (0.85, 0.45, 0.55, 1.0),  # rose
-)
-
-# -- building template (offsets from the chunk origin) ---------------------
-
-BUILDING_WIDTH = 32.0
-BUILDING_DEPTH = 30.0
-BUILDING_COLUMNS = (("west", 29.5), ("east", 70.5))
-BUILDING_ROWS = (("south", 29.5), ("north", 70.5))
-BASE_HEIGHTS = (20.0, 28.0, 16.0, 24.0)
 ROOF_EXTRA = 0.6
+MAX_WINDOW_BANDS = 9  # cap window boxes on tall towers to keep the near mesh light
 
 # -- lamp template ---------------------------------------------------------
 
@@ -80,6 +71,7 @@ class ChunkData:
     near_boxes: list[Box]
     far_boxes: list[Box]
     colliders: list[Collider]
+    buildings: int = 0  # number of buildings (plazas are not counted)
 
 
 def chunk_center(coord: tuple[int, int]) -> tuple[float, float]:
@@ -158,41 +150,48 @@ def _window_band(facade: str, cx: float, cy: float, w: float, d: float, z: float
     return ((w - 3.0, 0.08, 1.2), WINDOW_COLOR, (cx, cy - d / 2.0 - 0.04, z))
 
 
-def _building_layout(i: int, j: int):
-    """Return the four building boxes for this chunk with seeded height/color shifts."""
-    shift = (i * 3 + j * 5) % 4
-    items = []
-    index = 0
-    for row_name, row_y in BUILDING_ROWS:
-        for column_name, column_x in BUILDING_COLUMNS:
-            height = BASE_HEIGHTS[(index + shift) % len(BASE_HEIGHTS)]
-            color = PALETTE[(index + shift * 2) % len(PALETTE)]
-            facades = (column_name, row_name)
-            items.append((column_x, row_y, height, color, facades))
-            index += 1
-    return items
-
-
-def _building_boxes(ox: float, oy: float, i: int, j: int) -> tuple[list[Box], list[Box], list[Collider]]:
+def _building_boxes(
+    ox: float, oy: float, i: int, j: int, seed: int
+) -> tuple[list[Box], list[Box], list[Collider], int]:
     near: list[Box] = []
     far: list[Box] = []
     colliders: list[Collider] = []
-    w, d = BUILDING_WIDTH, BUILDING_DEPTH
-    for column_x, row_y, h, wall, facades in _building_layout(i, j):
-        cx, cy = ox + column_x, oy + row_y
+    buildings = 0
+    lots = generate_buildings(
+        i,
+        j,
+        seed=seed,
+        block_min=BLOCK_MARGIN,
+        block_max=CHUNK_SIZE - BLOCK_MARGIN,
+        chunk_size=CHUNK_SIZE,
+    )
+    for lot in lots:
+        cx, cy = ox + lot.cx, oy + lot.cy
+        w, d, h = lot.width, lot.depth, lot.height
+        if lot.is_plaza:
+            box = ((w, d, h), PLAZA_COLOR, (cx, cy, h / 2.0))
+            near.append(box)
+            far.append(box)
+            colliders.append(("plaza", (cx, cy, h / 2.0), (w, d, h)))
+            continue
+
+        buildings += 1
+        wall = PALETTE[lot.color_index]
         roof = (wall[0] * 0.72, wall[1] * 0.72, wall[2] * 0.72, 1.0)
         wall_box = ((w, d, h), wall, (cx, cy, h / 2.0))
         far.append(wall_box)
         near.append(wall_box)
         near.append(((w + 0.5, d + 0.5, ROOF_EXTRA), roof, (cx, cy, h + ROOF_EXTRA / 2.0)))
-        for facade in facades:
+        for facade in lot.facades:
             z = 3.5
-            while z + 1.2 < h - 1.0:
+            band = 0
+            while band < MAX_WINDOW_BANDS and z + 1.2 < h - 1.0:
                 near.append(_window_band(facade, cx, cy, w, d, z))
                 z += 3.6
+                band += 1
         total_h = h + ROOF_EXTRA
         colliders.append(("building", (cx, cy, total_h / 2.0), (w, d, total_h)))
-    return near, far, colliders
+    return near, far, colliders, buildings
 
 
 def _lamp_boxes_and_colliders(ox: float, oy: float) -> tuple[list[Box], list[Collider]]:
@@ -211,7 +210,7 @@ def _lamp_boxes_and_colliders(ox: float, oy: float) -> tuple[list[Box], list[Col
     return boxes, colliders
 
 
-def build_chunk_data(i: int, j: int) -> ChunkData:
+def build_chunk_data(i: int, j: int, seed: int = CITY_SEED) -> ChunkData:
     """Build all geometry and collider data for chunk (i, j). Safe for a worker thread."""
     ox, oy = i * CHUNK_SIZE, j * CHUNK_SIZE
     roads = _road_boxes(ox, oy)
@@ -223,7 +222,7 @@ def build_chunk_data(i: int, j: int) -> ChunkData:
 
     near.extend(_marking_boxes(ox, oy))
 
-    building_near, building_far, building_colliders = _building_boxes(ox, oy, i, j)
+    building_near, building_far, building_colliders, buildings = _building_boxes(ox, oy, i, j, seed)
     near.extend(building_near)
     far.extend(building_far)
 
@@ -247,4 +246,10 @@ def build_chunk_data(i: int, j: int) -> ChunkData:
     colliders.extend(building_colliders)
     colliders.extend(lamp_colliders)
 
-    return ChunkData(coord=(i, j), near_boxes=near, far_boxes=far, colliders=colliders)
+    return ChunkData(
+        coord=(i, j),
+        near_boxes=near,
+        far_boxes=far,
+        colliders=colliders,
+        buildings=buildings,
+    )
