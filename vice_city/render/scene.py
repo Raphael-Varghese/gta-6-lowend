@@ -1,4 +1,4 @@
-"""Stage 2 (M1) test scene: sky, flat ground, one GLB car, one lamp, and a camera."""
+"""Test scene: sky, flat ground, one GLB car model, one lamp, and simple lights."""
 
 from __future__ import annotations
 
@@ -14,16 +14,13 @@ from panda3d.core import (
     GeomTrifans,
     GeomTristrips,
     NodePath,
-    TextNode,
 )
-from direct.gui.OnscreenText import OnscreenText
 
-from .. import APP_NAME, __stage__, __version__
 from ..paths import asset_path
 from .shapes import make_box
 
 SKY_COLOR = (0.98, 0.71, 0.58, 1.0)
-GROUND_HALF_SIZE = 150.0
+GROUND_HALF_SIZE = 4000.0
 CAR_MODEL = ("models", "car.glb")
 
 
@@ -32,8 +29,8 @@ class TestScene:
     """Handles to the nodes of the test scene and its geometry counts."""
 
     ground: NodePath
-    car: NodePath
     lamp: NodePath
+    car_model: NodePath
     triangles: int
 
 
@@ -92,60 +89,27 @@ def _build_lamp(render: NodePath) -> NodePath:
     return lamp
 
 
-def _build_car(render: NodePath) -> NodePath:
+def _build_car_model(render: NodePath) -> NodePath:
     model = gltf.load_model(str(asset_path(*CAR_MODEL)))
     car = NodePath(model)
     car.reparentTo(render)
-    car.setName("car")
-    car.setPos(0.0, 0.0, 0.0)
+    car.setName("car_model")
     return car
 
 
 def build_test_scene(showbase) -> TestScene:
-    """Build the M1 test scene under `showbase.render` and return its handles."""
+    """Build the test scene under `showbase.render` and return its handles.
+
+    The car model is returned unattached so the vehicle can parent it to the
+    physics chassis.
+    """
     render = showbase.render
     showbase.setBackgroundColor(*SKY_COLOR)
 
     _build_lighting(render)
     ground = _build_ground(render)
-    car = _build_car(render)
+    car_model = _build_car_model(render)
     lamp = _build_lamp(render)
 
-    # With windowType="none" (self-test) there is no camera yet.
-    if showbase.cam is not None:
-        showbase.cam.reparentTo(render)
-        showbase.cam.setPos(7.5, 8.5, 3.8)
-        showbase.cam.lookAt(0.0, 0.0, 0.9)
-
     triangles = count_triangles(render)
-    return TestScene(ground=ground, car=car, lamp=lamp, triangles=triangles)
-
-
-def build_hud(showbase) -> OnscreenText:
-    """Show the stage line and return the FPS text node for updates."""
-    font_args = {"align": TextNode.ALeft, "shadow": (0, 0, 0, 0.6)}
-    # a2dTopLeft places the origin at the top-left corner of the screen.
-    OnscreenText(
-        text=f"{APP_NAME} v{__version__} - {__stage__}",
-        pos=(0.04, -0.05),
-        scale=0.042,
-        fg=(1.0, 0.80, 0.88, 1.0),
-        parent=showbase.a2dTopLeft,
-        **font_args,
-    )
-    OnscreenText(
-        text="Test scene: flat ground, one GLB car, one lamp. Esc or close the window to quit.",
-        pos=(0.04, -0.105),
-        scale=0.034,
-        fg=(0.90, 0.94, 1.0, 1.0),
-        parent=showbase.a2dTopLeft,
-        **font_args,
-    )
-    return OnscreenText(
-        text="FPS: --",
-        pos=(0.04, -0.175),
-        scale=0.055,
-        fg=(0.75, 1.0, 0.80, 1.0),
-        parent=showbase.a2dTopLeft,
-        **font_args,
-    )
+    return TestScene(ground=ground, lamp=lamp, car_model=car_model, triangles=triangles)

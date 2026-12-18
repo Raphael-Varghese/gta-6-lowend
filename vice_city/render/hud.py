@@ -1,0 +1,58 @@
+"""2D overlay: stage line, controls help, FPS counter, and speed."""
+
+from __future__ import annotations
+
+from direct.gui.OnscreenText import OnscreenText
+from panda3d.core import TextNode
+
+from .. import APP_NAME, __stage__, __version__
+from ..vehicle.car import speed_kmh
+
+CONTROLS_LINE = (
+    "W/S or Up/Down: throttle and brake/reverse    A/D or Left/Right: steer    "
+    "Space: handbrake    R: reset    Esc: quit"
+)
+
+
+class Hud:
+    """Text overlay. `fps_text` is updated by the FPS counter task."""
+
+    def __init__(self, showbase) -> None:
+        font_args = {"align": TextNode.ALeft, "shadow": (0, 0, 0, 0.6)}
+        OnscreenText(
+            text=f"{APP_NAME} v{__version__} - {__stage__}",
+            pos=(0.04, -0.05),
+            scale=0.042,
+            fg=(1.0, 0.80, 0.88, 1.0),
+            parent=showbase.a2dTopLeft,
+            **font_args,
+        )
+        OnscreenText(
+            text=CONTROLS_LINE,
+            pos=(0.04, -0.105),
+            scale=0.030,
+            fg=(0.90, 0.94, 1.0, 1.0),
+            parent=showbase.a2dTopLeft,
+            **font_args,
+        )
+        self.fps_text = OnscreenText(
+            text="FPS: --",
+            pos=(0.04, -0.165),
+            scale=0.050,
+            fg=(0.75, 1.0, 0.80, 1.0),
+            parent=showbase.a2dTopLeft,
+            **font_args,
+        )
+        self.speed_text = OnscreenText(
+            text="0 km/h",
+            pos=(0.06, 0.08),
+            scale=0.11,
+            fg=(1.0, 1.0, 1.0, 1.0),
+            shadow=(0, 0, 0, 0.6),
+            align=TextNode.ALeft,
+            parent=showbase.a2dBottomLeft,
+        )
+
+    def set_speed(self, speed_ms: float) -> None:
+        """Show the absolute speed in km/h."""
+        self.speed_text.setText(f"{speed_kmh(speed_ms):.0f} km/h")

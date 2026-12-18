@@ -59,20 +59,22 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Stage 2: Test scene and render budget"
+          name: "v${{ steps.version.outputs.version }} - Stage 3: Driving"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Stage 2 (M1): test scene and render budget.
+            Stage 3 (M2): driving.
 
-            - Opens the game window on a test scene: one flat ground, one GLB car, one lamp, a sunset sky, and simple lights.
-            - Shows an FPS counter with the current frame time in milliseconds.
-            - Press Esc or close the window to quit.
-            - Use `--self-test` to build the scene without a window and quit at once (exit code 0).
+            - Adds a Bullet raycast car with four wheels, rear-wheel drive, brakes, handbrake, and speed-limited steering.
+            - Adds a smooth third-person follow camera behind the car.
+            - Adds keyboard controls: W/Up throttle, S/Down brake and reverse, A/D or Left/Right steer, Space handbrake, R reset, Esc quit.
+            - Shows the speed in km/h, the FPS counter, and the frame time on the test ground.
+            - The test ground is now 8 km wide so the car stays on it. The lamp and sky are still there.
+            - Use `--self-test` to build the scene and run a headless driving check (throttle, brake, handbrake, steering, reset). Returns exit code 0 on success.
             - Use `--benchmark` to measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. Use `--benchmark-out FILE` to pick the file.
             - Includes `--version` to print the version.
 
-            This build has no driving, city, or traffic yet. Those come in later stages.
+            This build has no city, traffic, or audio yet. Those come in later stages.
 
             The attached `GTA6LowEnd.exe` is a single-file Windows executable built with PyInstaller and Panda3D.
           files: dist/GTA6LowEnd.exe

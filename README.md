@@ -6,9 +6,21 @@ An independent personal project exploring an open-world, Vice City-inspired 3D d
 
 ## Project Status
 
-**Stage 2 complete: test scene and render budget (M1)**
+**Stage 3 complete: driving (M2)**
 
-Version 0.2.0 opens the game window on a test scene: one flat ground, one original GLB car, one lamp, a sunset sky, and simple lights. A counter at the top left shows the frame rate and the frame time in milliseconds. The camera does not move yet. Driving, the city, and traffic are not in the game yet; they come in the next stages.
+Version 0.3.0 lets you drive the car on the test ground. The car uses a Bullet raycast vehicle with four wheels, rear-wheel drive, brakes, a handbrake, and steering that reduces at speed. A follow camera stays behind the car. The screen shows the speed in km/h, the frame rate, and the frame time. The city, traffic, and audio are not in the game yet; they come in the next stages.
+
+### Controls
+
+| Key | Action |
+| --- | --- |
+| W or Up arrow | Throttle (drive forward) |
+| S or Down arrow | Brake, then reverse when almost stopped |
+| A or Left arrow | Steer left |
+| D or Right arrow | Steer right |
+| Space | Handbrake (locks the rear wheels) |
+| R | Reset the car to the spawn point |
+| Esc | Quit |
 
 ## Project Goals
 
@@ -95,7 +107,7 @@ gta-6-lowend/
 1. Planning and asset specification. (done)
 2. Project setup: application shell and first release. (done, v0.1.0)
 3. Rendering prototype: test scene and render budget. (done, v0.2.0)
-4. Vehicle physics and camera systems.
+4. Vehicle physics and camera systems: driving. (done, v0.3.0)
 5. World streaming and LOD.
 6. City environment and population.
 7. Traffic, pedestrians, and AI.
@@ -119,12 +131,12 @@ python main.py
 Options:
 
 - `python main.py --version` prints the version.
-- `python main.py --self-test` builds the test scene without a window, quits at once, and returns exit code 0.
+- `python main.py --self-test` builds the test scene without a window, runs a short driving check (throttle, brake, handbrake, steering, reset), quits, and returns exit code 0.
 - `python main.py --benchmark` opens the window, measures frame times for 10 seconds after a 1 second warm-up, saves `benchmark.json` in the user settings folder, prints the result, and quits. Add a number to change the time, for example `--benchmark 30`. Use `--benchmark-out FILE` to save to another file.
 
 ### Windows executable
 
-Each version has a single-file Windows executable, `GTA6LowEnd.exe`, on the GitHub Releases page. The current version is v0.2.0 (Stage 2). The executable is built on a Windows runner by `.github/workflows/release.yml`.
+Each version has a single-file Windows executable, `GTA6LowEnd.exe`, on the GitHub Releases page. The current version is v0.3.0 (Stage 3). The executable is built on a Windows runner by `.github/workflows/release.yml`.
 
 To measure frame time on the target laptop, run `GTA6LowEnd.exe --benchmark` and read `benchmark.json` in `%USERPROFILE%\.gta6lowend\`.
 
