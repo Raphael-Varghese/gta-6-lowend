@@ -1,10 +1,11 @@
-"""Test scene: sky, flat ground, one GLB car model, one lamp, and simple lights."""
+"""Test scene: sky, flat ground, the city block, one GLB car model, and lights."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
 import gltf
+from panda3d.bullet import BulletWorld
 from panda3d.core import (
     AmbientLight,
     CardMaker,
@@ -17,10 +18,11 @@ from panda3d.core import (
 )
 
 from ..paths import asset_path
-from .shapes import make_box
+from ..world.block import CityBlock
 
 SKY_COLOR = (0.98, 0.71, 0.58, 1.0)
 GROUND_HALF_SIZE = 4000.0
+GROUND_COLOR = (0.30, 0.33, 0.37, 1.0)
 CAR_MODEL = ("models", "car.glb")
 
 
@@ -29,7 +31,7 @@ class TestScene:
     """Handles to the nodes of the test scene and its geometry counts."""
 
     ground: NodePath
-    lamp: NodePath
+    block: CityBlock
     car_model: NodePath
     triangles: int
 
@@ -64,29 +66,14 @@ def _build_lighting(render: NodePath) -> None:
 
 
 def _build_ground(render: NodePath) -> NodePath:
+    # Sits 2 cm below the road surface so the road does not z-fight with it.
     card = CardMaker("ground")
     card.setFrame(-GROUND_HALF_SIZE, GROUND_HALF_SIZE, -GROUND_HALF_SIZE, GROUND_HALF_SIZE)
-    card.setColor(0.30, 0.33, 0.37, 1.0)
+    card.setColor(*GROUND_COLOR)
     ground = render.attachNewNode(card.generate())
     ground.setName("ground")
+    ground.setPos(0.0, 0.0, -0.02)
     return ground
-
-
-def _build_lamp(render: NodePath) -> NodePath:
-    lamp = render.attachNewNode("lamp")
-    parts = [
-        ("lamp_base", (0.40, 0.40, 0.30), (0.16, 0.17, 0.20, 1.0), (0.0, 0.0, 0.15)),
-        ("lamp_pole", (0.12, 0.12, 5.00), (0.22, 0.24, 0.28, 1.0), (0.0, 0.0, 2.50)),
-        ("lamp_arm", (0.10, 1.10, 0.10), (0.22, 0.24, 0.28, 1.0), (0.0, 0.50, 4.95)),
-        ("lamp_head", (0.34, 0.55, 0.14), (1.0, 0.90, 0.58, 1.0), (0.0, 0.95, 4.86)),
-    ]
-    for name, size, color, pos in parts:
-        box = make_box(name, size, color)
-        box.reparentTo(lamp)
-        box.setPos(*pos)
-    lamp.setPos(4.6, 4.2, 0.0)
-    lamp.setHpr(230, 0, 0)
-    return lamp
 
 
 def _build_car_model(render: NodePath) -> NodePath:
@@ -97,19 +84,19 @@ def _build_car_model(render: NodePath) -> NodePath:
     return car
 
 
-def build_test_scene(showbase) -> TestScene:
+def build_test_scene(showbase, world: BulletWorld) -> TestScene:
     """Build the test scene under `showbase.render` and return its handles.
 
-    The car model is returned unattached so the vehicle can parent it to the
-    physics chassis.
+    The city block adds its static collision bodies to `world`. The car model
+    is returned unattached so the vehicle can parent it to the physics chassis.
     """
     render = showbase.render
     showbase.setBackgroundColor(*SKY_COLOR)
 
     _build_lighting(render)
     ground = _build_ground(render)
+    block = CityBlock(render, world)
     car_model = _build_car_model(render)
-    lamp = _build_lamp(render)
 
     triangles = count_triangles(render)
-    return TestScene(ground=ground, lamp=lamp, car_model=car_model, triangles=triangles)
+    return TestScene(ground=ground, block=block, car_model=car_model, triangles=triangles)

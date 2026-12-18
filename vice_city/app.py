@@ -33,7 +33,7 @@ class GameApp(ShowBase):
         self._accumulator = 0.0
 
         self.car = BulletCar(self.render)
-        self.scene = build_test_scene(self)
+        self.scene = build_test_scene(self, self.car.world)
         self.scene.car_model.reparentTo(self.car.chassis)
         self.scene.car_model.setPos(0.0, 0.0, -self.car.tuning.rest_height)
 
@@ -152,10 +152,34 @@ class GameApp(ShowBase):
         # Reset: the car is back at the spawn point.
         car.reset()
         final = car.get_state()
-        if abs(final.position.x) > 0.01 or abs(final.position.y) > 0.01:
+        sx, sy = car.tuning.spawn_position
+        if abs(final.position.x - sx) > 0.01 or abs(final.position.y - sy) > 0.01:
             raise RuntimeError(f"Reset failed: {final.position}")
         if abs(final.speed_ms) > 0.01:
             raise RuntimeError(f"Reset did not stop the car: speed {final.speed_ms:.2f}")
+
+        # City block collision: drive west into the amber building wall at x=-9.5.
+        car.teleport(0.0, -18.0, 90.0)
+        simulate(CarInputs(throttle=1.0), 4.0)
+        wall = car.get_state()
+        if wall.position.x < -9.5:
+            raise RuntimeError(f"Car passed through the building wall: x={wall.position.x:.2f}")
+        if wall.position.x > -2.0:
+            raise RuntimeError(f"Car did not reach the building: x={wall.position.x:.2f}")
+        if abs(wall.speed_ms) > 1.0:
+            raise RuntimeError(f"Car did not stop at the wall: speed {wall.speed_ms:.2f}")
+        check_height("building collision", wall.position.z)
+
+        # Lamp post collision: drive east into the lamp pole at (6.4, -8).
+        car.teleport(2.0, -8.0, -90.0)
+        simulate(CarInputs(throttle=1.0), 2.0)
+        lamp = car.get_state()
+        if lamp.position.x > 6.4:
+            raise RuntimeError(f"Car passed through the lamp post: x={lamp.position.x:.2f}")
+        if lamp.position.x < 2.0:
+            raise RuntimeError(f"Car did not move toward the lamp post: x={lamp.position.x:.2f}")
+
+        car.reset()
 
     def start_benchmark(self, seconds: float, out_path: Path | None = None) -> None:
         """Measure frame times for `seconds` (after a warm-up), save the result, then quit."""

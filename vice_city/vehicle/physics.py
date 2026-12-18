@@ -79,15 +79,18 @@ class BulletCar:
 
     def reset(self) -> None:
         """Put the car back at the spawn point, at rest and level."""
+        self.teleport(*self.tuning.spawn_position, 0.0)
+
+    def teleport(self, x: float, y: float, heading_deg: float = 0.0) -> None:
+        """Place the car at rest at a given point and heading (for reset and tests)."""
         t = self.tuning
-        x, y = t.spawn_position
-        state = TransformState.makePosHpr(Vec3(x, y, t.spawn_height), Vec3(0.0, 0.0, 0.0))
+        state = TransformState.makePosHpr(Vec3(x, y, t.spawn_height), Vec3(heading_deg, 0.0, 0.0))
         self.chassis_node.setTransform(state)
         self.chassis_node.setLinearVelocity(Vec3(0.0, 0.0, 0.0))
         self.chassis_node.setAngularVelocity(Vec3(0.0, 0.0, 0.0))
         self.chassis_node.clearForces()
         self.chassis.setPos(x, y, t.spawn_height)
-        self.chassis.setHpr(0.0, 0.0, 0.0)
+        self.chassis.setHpr(heading_deg, 0.0, 0.0)
         self._steer_angle = 0.0
         if self.vehicle.getNumWheels() > 0:
             self.vehicle.resetSuspension()

@@ -15,7 +15,7 @@ class VehicleTuning:
     mass: float = 1150.0
     half_extents: tuple[float, float, float] = (0.85, 2.05, 0.50)
     spawn_height: float = 0.82  # chassis centre above the ground
-    spawn_position: tuple[float, float] = (0.0, 0.0)
+    spawn_position: tuple[float, float] = (0.0, -20.0)
     # Chassis centre height when the car rests on its wheels. The visual model
     # origin is at the ground, so it is attached at this offset below the chassis.
     rest_height: float = 0.82

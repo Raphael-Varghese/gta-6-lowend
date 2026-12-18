@@ -59,22 +59,21 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Stage 3: Driving"
+          name: "v${{ steps.version.outputs.version }} - Stage 4: City block"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Stage 3 (M2): driving.
+            Stage 4 (M3): one hand-built city block.
 
-            - Adds a Bullet raycast car with four wheels, rear-wheel drive, brakes, handbrake, and speed-limited steering.
-            - Adds a smooth third-person follow camera behind the car.
-            - Adds keyboard controls: W/Up throttle, S/Down brake and reverse, A/D or Left/Right steer, Space handbrake, R reset, Esc quit.
-            - Shows the speed in km/h, the FPS counter, and the frame time on the test ground.
-            - The test ground is now 8 km wide so the car stays on it. The lamp and sky are still there.
-            - Use `--self-test` to build the scene and run a headless driving check (throttle, brake, handbrake, steering, reset). Returns exit code 0 on success.
+            - Adds one hand-built city block: a main road and a cross road with dashed centre lines, raised sidewalks, eight colored buildings with window bands, and twenty lamp posts.
+            - Adds static Bullet collision for the car: sidewalks, building walls, and lamp poles. The car climbs the curb, stops at walls, and stops at lamp posts.
+            - The car now spawns on the main road at (0, -20) and faces the cross road.
+            - Keeps stage 3 driving: Bullet raycast car, follow camera, keyboard controls, speed HUD, FPS counter, frame time.
+            - Use `--self-test` to build the scene without a window and run a headless check: driving, braking, handbrake, steering, reset, plus building and lamp collision. Returns exit code 0 on success.
             - Use `--benchmark` to measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. Use `--benchmark-out FILE` to pick the file.
             - Includes `--version` to print the version.
 
-            This build has no city, traffic, or audio yet. Those come in later stages.
+            The block is one fixed area; streaming, more city, traffic, and audio come in later stages.
 
             The attached `GTA6LowEnd.exe` is a single-file Windows executable built with PyInstaller and Panda3D.
           files: dist/GTA6LowEnd.exe
