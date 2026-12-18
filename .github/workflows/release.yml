@@ -59,24 +59,22 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Stage 6: Procedural city"
+          name: "v${{ steps.version.outputs.version }} - Stage 7: Traffic"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Stage 6 (M5): procedural city layout with seeded building placement.
+            Stage 7 (M6): lane-following traffic cars on the road graph.
 
-            - Each chunk now holds one seeded city block. A per-chunk random number stream, seeded from the world seed (`CITY_SEED`) and the chunk coordinate, splits the block into four lots and places buildings on them.
-            - A lot holds one building, two narrower buildings side by side (35% chance), or a low green plaza (7% chance). Every lot keeps a 1.5 m gap to the sidewalk and to the lot edge.
-            - Building heights fall with distance from the city centre: about 10 to 24 m far out, and taller with tower stretches near the origin, capped at 90 m. Buildings per chunk range from 2 to 7.
-            - Each building picks a color from the 8-color pastel palette, window bands on the two facades that face the nearest roads (capped at 9 bands per facade), and a roof cap. Roads, sidewalks, and twelve lamp posts stay fixed per chunk.
-            - The same seed and chunk always give the same buildings. A different world seed gives a different city.
-            - Each building and plaza gets a Bullet box collider. Streaming is unchanged: 3x3 loaded grid, background thread with a wider prefetch ring, at most 4 attaches per frame, near/far LOD at 120 m, distance culling at 200 m.
-            - The HUD now also shows the number of buildings in the loaded chunks.
-            - Use `--self-test` to build the scene without a window and run headless checks: layout determinism, lot bounds and gaps, layout variety over 9 x 9 chunks, 3x3 streaming, LOD counts, distance culling, border crossing timing, a 10.8 km drive leak check (5 minutes at 36 m/s), streamed building and lamp collision, plus driving, braking, handbrake, steering, reset. Returns exit code 0 on success.
-            - Use `--benchmark` to measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. The file now also includes `buildings_loaded`.
-            - Includes `--version` to print the version.
+            - Traffic cars drive on the right-hand lanes of the 100 m road grid, 3 m from the road centre line. A straight lane leg is 88 m between junctions. At a junction a car goes straight (12 m) or follows a smooth curved path to the right or left lane. No car makes a U-turn.
+            - Each car drives at 10 to 15 m/s and slows down behind another traffic car in the same lane. Up to 12 cars are active at once. Each car is a low-poly mesh of 11 boxes (body, cabin, window band, four wheels, headlights, taillights) with 132 triangles.
+            - Cars spawn on loaded road chunks 55 to 130 m from the player, at least 16 m apart. At most one new car spawns every 0.5 s while the count is below the cap. At the start and after a reset, the ring fills at once.
+            - A car is removed when it is more than 190 m from the player or when the road chunk under it is unloaded. Removed cars are taken out of the scene in the same update.
+            - Traffic uses seeded random numbers and needs no extra threads or Bullet bodies. The traffic update took about 0.05 ms at the median and 0.11 ms at the 95th percentile in a 10.8 km drive test on Linux. Traffic cars have no collision with the player car in this stage.
+            - The HUD now shows the traffic count on its own line. `benchmark.json` now also includes `traffic_cars` and `traffic_update_max_ms`.
+            - Use `--self-test` to build the scene without a window and run headless checks: city layout, streaming, a 10.8 km drive leak check, traffic checks (36 junction paths stay inside the intersection and join the lanes, 12 cars spawn on right-hand lanes 55 to 130 m away and at least 16 m apart, all cars move at least 15 m in 3 simulated seconds without leaving the road or jumping, a 400 m jump removes the old cars and spawns new ones near the player), streamed building and lamp collision, plus driving, braking, handbrake, steering, and reset. Returns exit code 0 on success.
+            - Use `--benchmark` to measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. `--version` prints the version.
 
-            Traffic, pedestrians, and audio come in later stages.
+            Pedestrians, traffic collision, and audio come in later stages.
 
             The attached `GTA6LowEnd.exe` is a single-file Windows executable built with PyInstaller and Panda3D.
           files: dist/GTA6LowEnd.exe

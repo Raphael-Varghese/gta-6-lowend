@@ -6,15 +6,19 @@ An independent personal project exploring an open-world, Vice City-inspired 3D d
 
 ## Project Status
 
-**Stage 6 complete: procedural city (M5)**
+**Stage 7 complete: traffic (M6)**
 
-Version 0.6.0 builds the city from a seed. Each chunk has one city block inside its sidewalks, split into four lots. A per-chunk random number stream seeded from the world seed and the chunk coordinate places one or two buildings on each lot, or leaves a low plaza. Buildings pick a pastel color, window bands on the two facades that face the roads, and a height that falls with distance from the city centre, so tall towers cluster near the origin and lower buildings stand farther out. The same chunk always gets the same buildings, and a different world seed gives a different city. Roads, sidewalks, and twelve lamp posts stay fixed per chunk.
+Version 0.7.0 adds lane-following traffic to the streamed city.
+
+The city is built from a seed. Each chunk has one city block inside its sidewalks, split into four lots. A per-chunk random number stream seeded from the world seed and the chunk coordinate places one or two buildings on each lot, or leaves a low plaza. Buildings pick a pastel color, window bands on the two facades that face the roads, and a height that falls with distance from the city centre, so tall towers cluster near the origin and lower buildings stand farther out. The same chunk always gets the same buildings, and a different world seed gives a different city. Roads, sidewalks, and twelve lamp posts stay fixed per chunk.
 
 The city still streams as 100 m chunks: a 3x3 grid around the car, a background thread that builds chunk meshes ahead of time, at most 4 attached chunks per frame, a near/far mesh switch at 120 m, and distance culling at 200 m. Chunks that leave the 3x3 grid are removed from the scene and from the Bullet world.
 
-The car uses a Bullet raycast vehicle with four wheels, rear-wheel drive, brakes, a handbrake, and steering that reduces at speed. Sidewalks, building walls, and lamp poles have Bullet collision, so the car climbs the curb, stops at walls, and stops at lamp posts. A follow camera stays behind the car. The screen shows the speed in km/h, the FPS counter, the frame time, the loaded chunk counts, and the loaded building count.
+Traffic cars follow right-hand lanes on the road grid. Each car drives at 10 to 15 m/s, slows down behind another car in the same lane, and goes straight, right, or left at each junction. No car makes a U-turn. Up to 12 cars are active. Cars spawn on loaded road chunks 55 to 130 m from the player, at least 16 m apart. A car is removed when it is more than 190 m from the player or when its road chunk is unloaded. The reset key puts traffic back around the spawn point. Traffic cars are simple lane-following agents with no Bullet physics, so the player car can drive through them for now.
 
-Traffic, pedestrians, and audio are not in the game yet; they come in the next stages.
+The car uses a Bullet raycast vehicle with four wheels, rear-wheel drive, brakes, a handbrake, and steering that reduces at speed. Sidewalks, building walls, and lamp poles have Bullet collision, so the car climbs the curb, stops at walls, and stops at lamp posts. A follow camera stays behind the car. The screen shows the speed in km/h, the FPS counter, the frame time, the loaded chunk counts, the loaded building count, and the traffic count.
+
+Pedestrians, traffic collision with the player car, and audio are not in the game yet; they come in later stages.
 
 ### Controls
 
@@ -117,10 +121,11 @@ gta-6-lowend/
 5. City environment: one hand-built block with collision. (done, v0.4.0)
 6. World streaming and LOD: 3x3 streamed chunks. (done, v0.5.0)
 7. Procedural city: seeded building placement over many streamed chunks. (done, v0.6.0)
-8. City population: traffic, pedestrians, and AI.
-9. Missions and gameplay systems.
-10. Audio, HUD, menus, and presentation.
-11. Optimization and packaging.
+8. City traffic: lane-following cars on the road graph, spawned near the player and removed behind it. (done, v0.7.0)
+9. Pedestrians and city AI.
+10. Missions and gameplay systems.
+11. Audio, HUD, menus, and presentation.
+12. Optimization and packaging.
 
 Each milestone depends on testing the previous one. The complete feature set is not expected to exist in the first playable build.
 
@@ -138,12 +143,12 @@ python main.py
 Options:
 
 - `python main.py --version` prints the version.
-- `python main.py --self-test` builds the scene without a window, runs short city layout checks (same seed and chunk give the same layout, lots stay inside the block and do not overlap, variety across 9 x 9 chunks), streaming checks (3x3 chunk grid, LOD counts, distance culling, border crossing, a 10.8 km leak check), and driving checks (throttle, brake, handbrake, steering, reset, building collision, lamp collision), quits, and returns exit code 0.
-- `python main.py --benchmark` opens the window, measures frame times for 10 seconds after a 1 second warm-up, saves `benchmark.json` in the user settings folder, prints the result, and quits. Add a number to change the time, for example `--benchmark 30`. Use `--benchmark-out FILE` to save to another file.
+- `python main.py --self-test` builds the scene without a window, runs short city layout checks (same seed and chunk give the same layout, lots stay inside the block and do not overlap, variety across 9 x 9 chunks), streaming checks (3x3 chunk grid, LOD counts, distance culling, border crossing, a 10.8 km leak check), traffic checks (36 junction paths join the lanes and stay inside the intersection, 12 cars spawn on right-hand lanes 55 to 130 m away and at least 16 m apart, all cars move at least 15 m in 3 simulated seconds without leaving the road or jumping, and a 400 m jump removes the old cars and spawns new ones near the player), and driving checks (throttle, brake, handbrake, steering, reset, building collision, lamp collision), quits, and returns exit code 0.
+- `python main.py --benchmark` opens the window, measures frame times for 10 seconds after a 1 second warm-up, saves `benchmark.json` in the user settings folder, prints the result, and quits. Add a number to change the time, for example `--benchmark 30`. Use `--benchmark-out FILE` to save to another file. The result also includes `buildings_loaded`, `traffic_cars`, and `traffic_update_max_ms`.
 
 ### Windows executable
 
-Each version has a single-file Windows executable, `GTA6LowEnd.exe`, on the GitHub Releases page. The current version is v0.6.0 (Stage 6). The executable is built on a Windows runner by `.github/workflows/release.yml`.
+Each version has a single-file Windows executable, `GTA6LowEnd.exe`, on the GitHub Releases page. The current version is v0.7.0 (Stage 7). The executable is built on a Windows runner by `.github/workflows/release.yml`.
 
 To measure frame time on the target laptop, run `GTA6LowEnd.exe --benchmark` and read `benchmark.json` in `%USERPROFILE%\.gta6lowend\`.
 

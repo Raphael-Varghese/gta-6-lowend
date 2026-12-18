@@ -1,8 +1,9 @@
-"""Application shell for stage 6 (M5): drive through a streamed procedural city."""
+"""Application shell for stage 7 (M6): drive through a streamed procedural city with traffic."""
 
 from __future__ import annotations
 
 import json
+import math
 import statistics
 import time
 from pathlib import Path
@@ -26,6 +27,20 @@ from .world.chunk import (
     build_chunk_data,
     chunk_for_point,
 )
+from .traffic.road_graph import (
+    DIRECTIONS,
+    LANE_OFFSET,
+    ROAD_HALF_WIDTH,
+    ROAD_SPACING,
+    is_on_road,
+    lane_end,
+    lane_start,
+    left_of,
+    make_transition,
+    owner_chunk,
+    right_of,
+)
+from .traffic.spawner import TrafficSystem
 from .world.city_generator import BLOCK_GAP, CITY_SEED, MAX_HEIGHT, generate_buildings
 from .world.streaming import StreamingWorld
 
@@ -36,7 +51,7 @@ LONG_DRIVE_STEP = 5.0  # metres per streaming update on the long drive check
 
 
 class GameApp(ShowBase):
-    """Panda3D application. Stage 6 streams a seeded procedural city around the car."""
+    """Panda3D application. Stage 7 streams the city and traffic around the car."""
 
     def __init__(self, settings: Settings, self_test: bool = False) -> None:
         super().__init__(windowType="none" if self_test else "onscreen")
@@ -51,6 +66,8 @@ class GameApp(ShowBase):
         self.scene.car_model.setPos(0.0, 0.0, -self.car.tuning.rest_height)
         self.streaming = StreamingWorld(self.render, self.car.world)
         self.streaming.preload(self.car.get_state().position)
+        self.traffic = TrafficSystem(self.render)
+        self.traffic.preload(self.car.get_state().position, self.streaming.loaded_coords())
 
         if self_test:
             self._run_self_test()
@@ -69,6 +86,9 @@ class GameApp(ShowBase):
         self.accept("escape", self.userExit)
 
     def destroy(self) -> None:
+        traffic = getattr(self, "traffic", None)
+        if traffic is not None:
+            traffic.shutdown()
         streaming = getattr(self, "streaming", None)
         if streaming is not None:
             streaming.shutdown()
@@ -76,7 +96,7 @@ class GameApp(ShowBase):
 
     def _apply_window_settings(self) -> None:
         props = WindowProperties()
-        props.setTitle(f"{APP_NAME} v{__version__} - procedural city")
+        props.setTitle(f"{APP_NAME} v{__version__} - traffic")
         if self.settings.width > 0 and self.settings.height > 0:
             props.setSize(self.settings.width, self.settings.height)
         if self.settings.fullscreen:
@@ -112,22 +132,27 @@ class GameApp(ShowBase):
         state = self.car.get_state()
         self.hud.set_speed(state.speed_ms)
         stats = self.streaming.update(state.position)
+        self.traffic.update(dt, state.position, self.streaming.loaded_coords())
         self.hud.set_world_stats(stats)
+        self.hud.set_traffic_count(self.traffic.stats.cars)
         return task.cont
 
     def _reset_car(self) -> None:
         self.car.reset()
         self._accumulator = 0.0
         self.follow_camera.snap()
-        self.streaming.preload(self.car.get_state().position)
+        position = self.car.get_state().position
+        self.streaming.preload(position)
+        self.traffic.preload(position, self.streaming.loaded_coords())
 
     # -- checks and benchmark ---------------------------------------------
 
     def _run_self_test(self) -> None:
-        """Headless checks for the city layout, streaming, then driving and collision."""
+        """Headless checks for the city layout, streaming, traffic, then driving and collision."""
         self._run_procedural_self_test()
         self._run_streaming_self_test()
         self._run_long_drive_self_test()
+        self._run_traffic_self_test()
         self._run_physics_self_test()
 
     def _run_procedural_self_test(self) -> None:
@@ -361,6 +386,158 @@ class GameApp(ShowBase):
             "final_buildings": stats.buildings,
         }
 
+    def _run_traffic_self_test(self) -> None:
+        """Check lane geometry, spawning near the player, movement, and removal far behind."""
+        # 1) Every straight, right, and left junction path joins the lanes and stays on the road.
+        transitions_checked = 0
+        for node in ((0, 0), (3, -2), (-4, 5)):
+            bx, by = node[0] * ROAD_SPACING, node[1] * ROAD_SPACING
+            for incoming in DIRECTIONS:
+                incoming_end = lane_end(node, incoming)
+                for outgoing in (incoming, right_of(incoming), left_of(incoming)):
+                    curve = make_transition(node, incoming, outgoing)
+                    outgoing_start = lane_start(node, outgoing)
+                    if (
+                        math.hypot(
+                            curve.points[0][0] - incoming_end[0],
+                            curve.points[0][1] - incoming_end[1],
+                        )
+                        > 1e-6
+                    ):
+                        raise RuntimeError("Junction path does not start at the incoming lane end")
+                    if (
+                        math.hypot(
+                            curve.points[-1][0] - outgoing_start[0],
+                            curve.points[-1][1] - outgoing_start[1],
+                        )
+                        > 1e-6
+                    ):
+                        raise RuntimeError("Junction path does not end at the outgoing lane start")
+                    for px, py in curve.points:
+                        if (
+                            abs(px - bx) > ROAD_HALF_WIDTH + 1e-6
+                            or abs(py - by) > ROAD_HALF_WIDTH + 1e-6
+                        ):
+                            raise RuntimeError("Junction path leaves the intersection")
+                    chord = math.hypot(
+                        outgoing_start[0] - incoming_end[0],
+                        outgoing_start[1] - incoming_end[1],
+                    )
+                    if curve.length + 1e-9 < chord:
+                        raise RuntimeError("Junction path is shorter than the straight line")
+                    if outgoing == incoming and abs(curve.length - 2.0 * ROAD_HALF_WIDTH) > 1e-6:
+                        raise RuntimeError("Straight junction path has the wrong length")
+                    transitions_checked += 1
+
+        # 2) Preload traffic around the spawn area: cars sit on right-hand lanes in the spawn ring.
+        traffic = self.traffic
+        focus = (0.0, -20.0)
+        self.streaming.preload(focus)
+        loaded = self.streaming.loaded_coords()
+        traffic.preload(focus, loaded)
+        if len(traffic.cars) != traffic.max_cars:
+            raise RuntimeError(
+                f"Expected {traffic.max_cars} traffic cars after preload, got {len(traffic.cars)}"
+            )
+        for car in traffic.cars:
+            dist = math.hypot(car.x - focus[0], car.y - focus[1])
+            if not (
+                traffic.spawn_min_distance - 1e-6
+                <= dist
+                <= traffic.spawn_max_distance + 1e-6
+            ):
+                raise RuntimeError(f"Traffic car spawned {dist:.1f} m from the player")
+            if car.curve is not None:
+                raise RuntimeError("Traffic car did not spawn on a straight lane")
+            rx, ry = right_of(car.direction)
+            if car.direction[0] == 0:  # vertical road
+                road_centre = round(car.x / ROAD_SPACING) * ROAD_SPACING
+                offset = (car.x - road_centre) * rx
+            else:  # horizontal road
+                road_centre = round(car.y / ROAD_SPACING) * ROAD_SPACING
+                offset = (car.y - road_centre) * ry
+            if abs(offset - LANE_OFFSET) > 1e-6:
+                raise RuntimeError(f"Traffic car is not on the right-hand lane: offset {offset:.2f} m")
+            if owner_chunk(car.direction, car.x, car.y) not in loaded:
+                raise RuntimeError("Traffic car spawned on a road chunk that is not loaded")
+            if not is_on_road(car.x, car.y):
+                raise RuntimeError("Traffic car spawned off the road")
+        for a in range(len(traffic.cars)):
+            for b in range(a + 1, len(traffic.cars)):
+                ca, cb = traffic.cars[a], traffic.cars[b]
+                if math.hypot(ca.x - cb.x, ca.y - cb.y) < traffic.min_spacing - 1e-6:
+                    raise RuntimeError("Two traffic cars spawned too close together")
+
+        # 3) Move for 3 seconds in 1/30 s steps with a wide loaded set, so no car is removed.
+        dt = 1.0 / 30.0
+        wide_loaded = {(i, j) for i in range(-4, 5) for j in range(-4, 5)}
+        start_pose = {car: (car.x, car.y) for car in traffic.cars}
+        steps = 90
+        max_step = 0.0
+        for _ in range(steps):
+            before = {car: (car.x, car.y) for car in traffic.cars}
+            traffic.update(dt, focus, wide_loaded)
+            if len(traffic.cars) > traffic.max_cars:
+                raise RuntimeError("Traffic car count went over the cap")
+            for car in traffic.cars:
+                if car not in before:
+                    raise RuntimeError("A new traffic car appeared during the short move check")
+                bx, by = before[car]
+                step = math.hypot(car.x - bx, car.y - by)
+                if step > max_step:
+                    max_step = step
+                if not is_on_road(car.x, car.y):
+                    raise RuntimeError(
+                        f"Traffic car left the road at ({car.x:.2f}, {car.y:.2f})"
+                    )
+        if set(traffic.cars) != set(start_pose):
+            raise RuntimeError("Traffic cars were removed during the short move check")
+        step_limit = traffic.max_speed * dt + 0.05
+        if max_step > step_limit:
+            raise RuntimeError(
+                f"Traffic car jumped {max_step:.2f} m in one step (limit {step_limit:.2f} m)"
+            )
+        min_moved = None
+        for car in traffic.cars:
+            x0, y0 = start_pose[car]
+            moved = math.hypot(car.x - x0, car.y - y0)
+            if min_moved is None or moved < min_moved:
+                min_moved = moved
+            if moved < 15.0:
+                raise RuntimeError(f"Traffic car moved only {moved:.2f} m in 3 seconds")
+
+        # 4) Jump 400 m ahead: cars left behind must be removed and new cars spawn nearby.
+        far_focus = (0.0, focus[1] + 400.0)
+        self.streaming.preload(far_focus)
+        far_loaded = self.streaming.loaded_coords()
+        old_cars = list(traffic.cars)  # keep references, so a new car cannot reuse an old id
+        traffic.update(0.05, far_focus, far_loaded)
+        if any(any(car is old for old in old_cars) for car in traffic.cars):
+            raise RuntimeError("Traffic cars far behind the player were not removed")
+        for _ in range(20):
+            traffic.update(0.1, far_focus, far_loaded)
+        if not traffic.cars:
+            raise RuntimeError("No new traffic cars spawned near the new player position")
+        if len(traffic.cars) > traffic.max_cars:
+            raise RuntimeError("Traffic car count went over the cap after respawning")
+        for car in traffic.cars:
+            dist = math.hypot(car.x - far_focus[0], car.y - far_focus[1])
+            if dist > traffic.despawn_distance:
+                raise RuntimeError(f"A traffic car stayed {dist:.1f} m from the player")
+            if owner_chunk(car.direction, car.x, car.y) not in far_loaded:
+                raise RuntimeError("A traffic car is on a road chunk that is not loaded")
+            if not is_on_road(car.x, car.y):
+                raise RuntimeError("A traffic car left the road after respawning")
+
+        self._traffic_test_info = {
+            "junction_paths_checked": transitions_checked,
+            "cars_at_spawn": len(start_pose),
+            "min_moved_m_3s": round(min_moved, 2),
+            "max_step_m": round(max_step, 3),
+            "cars_after_jump": len(traffic.cars),
+            "max_update_ms": round(traffic.max_update_ms, 3),
+        }
+
     def _run_physics_self_test(self) -> None:
         """Simulate a few seconds of driving without a window and check the result."""
         car = self.car
@@ -509,7 +686,9 @@ class GameApp(ShowBase):
             "scene_triangles": self.scene.triangles,
             "chunks_loaded": self.streaming.stats.loaded,
             "buildings_loaded": self.streaming.stats.buildings,
+            "traffic_cars": len(self.traffic.cars),
             "streaming_update_max_ms": round(self.streaming.max_update_ms, 3),
+            "traffic_update_max_ms": round(self.traffic.max_update_ms, 3),
         }
 
 
