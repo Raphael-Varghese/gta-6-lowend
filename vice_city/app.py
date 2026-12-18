@@ -1,73 +1,107 @@
-"""Application shell for stage 1 (M0): open a window and show the stage card."""
+"""Application shell for stage 2 (M1): show the test scene and the FPS counter."""
 
 from __future__ import annotations
 
-from direct.gui.OnscreenText import OnscreenText
-from direct.showbase.ShowBase import ShowBase
-from panda3d.core import TextNode, WindowProperties
+import json
+import statistics
+from pathlib import Path
 
-from . import APP_NAME, __stage__, __version__
-from .settings import Settings, load_settings
+from direct.showbase.ShowBase import ShowBase
+from panda3d.core import ClockObject, WindowProperties
+
+from . import APP_NAME, __version__
+from .render.fps import FpsCounter, add_fps_task
+from .render.scene import build_hud, build_test_scene
+from .settings import Settings, load_settings, settings_path
+
+BENCHMARK_WARMUP_SECONDS = 1.0
 
 
 class GameApp(ShowBase):
-    """Panda3D application. Stage 1 only opens a window with a stage card."""
+    """Panda3D application. Stage 2 shows one test scene with an FPS counter."""
 
     def __init__(self, settings: Settings, self_test: bool = False) -> None:
         super().__init__(windowType="none" if self_test else "onscreen")
         self.settings = settings
         self._self_test = self_test
+        self._fps_task = None
+
+        self.scene = build_test_scene(self)
 
         if self_test:
+            if self.scene.triangles <= 0:
+                raise RuntimeError("Test scene has no triangles: the car model did not load.")
             return
 
         self._apply_window_settings()
-        self.setBackgroundColor(0.04, 0.05, 0.10, 1.0)
-        self._build_stage_card()
+        self._apply_fps_cap()
+        self._hud_text = build_hud(self)
+        self._fps = FpsCounter(self._hud_text)
+        self._fps_task = add_fps_task(self.taskMgr, self._fps)
         self.accept("escape", self.userExit)
 
     def _apply_window_settings(self) -> None:
         props = WindowProperties()
-        props.setTitle(f"{APP_NAME} v{__version__}")
+        props.setTitle(f"{APP_NAME} v{__version__} - test scene")
         if self.settings.width > 0 and self.settings.height > 0:
             props.setSize(self.settings.width, self.settings.height)
         if self.settings.fullscreen:
             props.setFullscreen(True)
         self.win.requestProperties(props)
+        self.disableMouse()
 
-    def _build_stage_card(self) -> None:
-        font_args = {"align": TextNode.ACenter, "shadow": (0, 0, 0, 0.6)}
-        OnscreenText(
-            text=f"{APP_NAME}  v{__version__}",
-            pos=(0, 0.20),
-            scale=0.11,
-            fg=(1.0, 0.45, 0.65, 1.0),
-            **font_args,
-        )
-        OnscreenText(
-            text=__stage__,
-            pos=(0, 0.04),
-            scale=0.065,
-            fg=(0.85, 0.92, 1.0, 1.0),
-            **font_args,
-        )
-        OnscreenText(
-            text="The game window works. Driving and the city come in the next stages.",
-            pos=(0, -0.08),
-            scale=0.05,
-            fg=(0.75, 0.80, 0.90, 1.0),
-            **font_args,
-        )
-        OnscreenText(
-            text="Press Esc or close the window to quit.",
-            pos=(0, -0.90),
-            scale=0.045,
-            fg=(0.60, 0.65, 0.75, 1.0),
-            **font_args,
-        )
+    def _apply_fps_cap(self) -> None:
+        if self.settings.fps_cap > 0:
+            clock = ClockObject.getGlobalClock()
+            clock.setMode(ClockObject.MLimited)
+            clock.setFrameRate(self.settings.fps_cap)
+
+    def start_benchmark(self, seconds: float, out_path: Path | None = None) -> None:
+        """Measure frame times for `seconds` (after a warm-up), save the result, then quit."""
+        clock = ClockObject.getGlobalClock()
+        path = out_path or (settings_path().parent / "benchmark.json")
+        state = {"warmup": 0.0, "elapsed": 0.0, "frames": []}
+
+        def _task(task):
+            dt = clock.getDt()
+            if state["warmup"] < BENCHMARK_WARMUP_SECONDS:
+                state["warmup"] += dt
+                return task.cont
+            state["frames"].append(dt)
+            state["elapsed"] += dt
+            if state["elapsed"] >= seconds:
+                result = self._benchmark_result(state["frames"])
+                result["out_path"] = str(path)
+                try:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+                except OSError as exc:
+                    result["save_error"] = str(exc)
+                print(json.dumps(result, indent=2))
+                self.userExit()
+            return task.cont
+
+        self.taskMgr.add(_task, "benchmark")
+
+    def _benchmark_result(self, frames: list[float]) -> dict:
+        ms = [dt * 1000.0 for dt in frames]
+        if not ms:
+            return {"error": "no frames measured"}
+        return {
+            "version": __version__,
+            "window": [self.settings.width, self.settings.height],
+            "fps_cap": self.settings.fps_cap,
+            "frames": len(ms),
+            "avg_frame_ms": round(statistics.fmean(ms), 3),
+            "median_frame_ms": round(statistics.median(ms), 3),
+            "min_frame_ms": round(min(ms), 3),
+            "max_frame_ms": round(max(ms), 3),
+            "avg_fps": round(1000.0 / statistics.fmean(ms), 1),
+            "scene_triangles": self.scene.triangles,
+        }
 
 
-def run(self_test: bool = False) -> int:
+def run(self_test: bool = False, benchmark: float = 0.0, benchmark_out: Path | None = None) -> int:
     """Start the application and return a process exit code."""
     app = GameApp(load_settings(), self_test=self_test)
     if self_test:
@@ -76,5 +110,7 @@ def run(self_test: bool = False) -> int:
         finally:
             app.destroy()
         return 0
+    if benchmark > 0:
+        app.start_benchmark(benchmark, out_path=benchmark_out)
     app.run()
     return 0

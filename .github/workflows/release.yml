@@ -59,16 +59,17 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Stage 1: Project setup"
+          name: "v${{ steps.version.outputs.version }} - Stage 2: Test scene and render budget"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Stage 1 (M0): project setup.
+            Stage 2 (M1): test scene and render budget.
 
-            - Opens the game window with the title bar and a stage card.
-            - Shows the version and the current stage.
+            - Opens the game window on a test scene: one flat ground, one GLB car, one lamp, a sunset sky, and simple lights.
+            - Shows an FPS counter with the current frame time in milliseconds.
             - Press Esc or close the window to quit.
-            - Use `--self-test` to start without a window and quit at once (exit code 0).
+            - Use `--self-test` to build the scene without a window and quit at once (exit code 0).
+            - Use `--benchmark` to measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. Use `--benchmark-out FILE` to pick the file.
             - Includes `--version` to print the version.
 
             This build has no driving, city, or traffic yet. Those come in later stages.

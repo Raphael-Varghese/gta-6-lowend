@@ -20,7 +20,7 @@ a = Analysis(
     ["main.py"],
     pathex=[],
     binaries=binaries,
-    datas=datas,
+    datas=datas + [("assets", "assets")],
     hiddenimports=hiddenimports,
     hookspath=[],
     hooksconfig={},
