@@ -60,10 +60,12 @@ The file can hold values outside the screen choices. On load, numbers are clampe
 
 | Check | Result |
 | --- | --- |
-| Python self-test on Windows (`python main.py --self-test`) | pending |
-| EXE build | pending |
-| EXE self-test smoke test (`GTA6LowEnd.exe --self-test`) | pending |
-| Release | pending |
+| Python self-test on Windows (`python main.py --self-test`) | passed (5 s step time) |
+| EXE build | passed |
+| EXE self-test smoke test (`GTA6LowEnd.exe --self-test`) | passed (8 s step time) |
+| Release | v0.8.0 published with `GTA6LowEnd.exe` (63,942,762 bytes); range GET returned HTTP 206 |
+
+GitHub Actions run 50413683584 for commit `48bc060` completed with success in 1 m 28 s.
 
 ## Not checked
 
