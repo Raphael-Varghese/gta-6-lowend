@@ -42,18 +42,34 @@ jobs:
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "tag=v$VERSION" >> "$GITHUB_OUTPUT"
 
+      - name: Self-test with Python (no window)
+        shell: pwsh
+        run: |
+          $env:PYTHONUNBUFFERED = "1"
+          python main.py --self-test
+          if ($LASTEXITCODE -ne 0) {
+            Write-Error "Python self-test failed with exit code $LASTEXITCODE"
+            exit 1
+          }
+          Write-Host "Python self-test passed."
+
       - name: Build EXE
         run: pyinstaller --clean --noconfirm GTA6LowEnd.spec
 
       - name: Smoke test EXE (no window)
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "dist\GTA6LowEnd.exe" -ArgumentList "--self-test" -Wait -PassThru
-          if ($p.ExitCode -ne 0) {
-            Write-Error "Self-test failed with exit code $($p.ExitCode)"
+          $p = Start-Process -FilePath "dist\GTA6LowEnd.exe" -ArgumentList "--self-test" -PassThru
+          if (-not $p.WaitForExit(180000)) {
+            $p.Kill()
+            Write-Error "EXE self-test timed out after 180 seconds"
             exit 1
           }
-          Write-Host "Self-test passed."
+          if ($p.ExitCode -ne 0) {
+            Write-Error "EXE self-test failed with exit code $($p.ExitCode)"
+            exit 1
+          }
+          Write-Host "EXE self-test passed."
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
