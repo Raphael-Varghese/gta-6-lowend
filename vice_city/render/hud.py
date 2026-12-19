@@ -1,4 +1,4 @@
-"""2D overlay: stage line, controls help, FPS, chunk stats, traffic and people counts, speed, map."""
+"""2D overlay: title line, controls, FPS, world counts, mission, radio, speed, and map."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from .minimap import Minimap
 
 CONTROLS_LINE = (
     "W/S or Up/Down: throttle and brake/reverse    A/D or Left/Right: steer    "
-    "Space: handbrake    R: reset    Esc: pause"
+    "Space: handbrake    R: reset    M: delivery    N: radio    Esc: pause"
 )
 
 
@@ -77,6 +77,24 @@ class Hud:
             **font_args,
         )
         self._nodes.append(self.pedestrian_text)
+        self.mission_text = OnscreenText(
+            text="Delivery: press M to start   Best: $0",
+            pos=(0.04, -0.393),
+            scale=0.040,
+            fg=(1.0, 0.92, 0.72, 1.0),
+            parent=showbase.a2dTopLeft,
+            **font_args,
+        )
+        self._nodes.append(self.mission_text)
+        self.radio_text = OnscreenText(
+            text="Radio: --",
+            pos=(0.04, -0.450),
+            scale=0.040,
+            fg=(0.80, 0.78, 1.0, 1.0),
+            parent=showbase.a2dTopLeft,
+            **font_args,
+        )
+        self._nodes.append(self.radio_text)
         self.speed_text = OnscreenText(
             text="0 km/h",
             pos=(0.06, 0.08),
@@ -99,10 +117,23 @@ class Hud:
         self.minimap.set_visible(visible)
 
     def set_map(
-        self, position, heading_deg: float = 0.0, traffic_cars=(), pedestrians=()
+        self,
+        position,
+        heading_deg: float = 0.0,
+        traffic_cars=(),
+        pedestrians=(),
+        target=None,
     ) -> None:
-        """Update the minimap roads, traffic and pedestrian dots, and player heading."""
-        self.minimap.update(position, heading_deg, traffic_cars, pedestrians)
+        """Update the minimap roads, dots, mission target, and player heading."""
+        self.minimap.update(position, heading_deg, traffic_cars, pedestrians, target)
+
+    def set_mission_text(self, text: str) -> None:
+        """Show the delivery run line."""
+        self.mission_text.setText(text)
+
+    def set_radio_text(self, text: str) -> None:
+        """Show the current radio station line."""
+        self.radio_text.setText(text)
 
     def set_speed(self, speed_ms: float) -> None:
         """Show the absolute speed in km/h."""
@@ -115,6 +146,7 @@ class Hud:
     def set_pedestrian_count(self, count: int) -> None:
         """Show the number of pedestrians in the world."""
         self.pedestrian_text.setText(f"Pedestrians: {count}")
+
 
     def set_world_stats(self, stats) -> None:
         """Show chunk streaming counts and the car's current chunk."""

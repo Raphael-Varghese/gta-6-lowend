@@ -1,4 +1,4 @@
-"""Small north-up minimap: roads near the car, a centre dot, traffic dots, and people.
+"""Small north-up minimap: roads near the car, dots for traffic and people, and a target.
 
 The map is built once from DirectFrames and updated in place, so no nodes are
 added or removed while driving. World x maps to screen x and world y maps to
@@ -27,6 +27,7 @@ TRAFFIC_DOT = 0.014
 MAX_TRAFFIC_DOTS = 12
 PEDESTRIAN_DOT = 0.010
 MAX_PEDESTRIAN_DOTS = 16
+TARGET_DOT = 0.024
 
 BACKGROUND_COLOR = (0.03, 0.04, 0.09, 0.72)
 BORDER_COLOR = (0.92, 0.40, 0.62, 0.90)
@@ -35,6 +36,8 @@ PLAYER_COLOR = (1.0, 0.76, 0.88, 1.0)
 NOSE_COLOR = (1.0, 0.96, 0.98, 1.0)
 TRAFFIC_COLOR = (1.0, 0.86, 0.42, 0.95)
 PEDESTRIAN_COLOR = (0.45, 0.95, 0.95, 0.95)
+TARGET_PICKUP_COLOR = (1.0, 0.86, 0.25, 1.0)
+TARGET_DROPOFF_COLOR = (1.0, 0.35, 0.68, 1.0)
 NORTH_COLOR = (0.86, 0.90, 1.0, 0.90)
 
 
@@ -107,6 +110,14 @@ class Minimap:
         for dot in self.pedestrian_dots:
             dot.hide()
 
+        # Mission target: a larger dot that stays at the map edge when far away.
+        self.target_dot = _frame(
+            self.root,
+            TARGET_PICKUP_COLOR,
+            (-TARGET_DOT, TARGET_DOT, -TARGET_DOT, TARGET_DOT),
+        )
+        self.target_dot.hide()
+
         # Player marker: a square dot with a short nose, turned to the heading.
         self.player_marker = DirectFrame(
             parent=self.root,
@@ -158,14 +169,34 @@ class Minimap:
             else:
                 dot.hide()
 
+    def _place_target(self, target, px: float, py: float) -> None:
+        """Show the mission target dot, clamped to the map edge when it is far."""
+        if target is None:
+            self.target_dot.hide()
+            return
+        tx, ty, kind = target
+        dx = (float(tx) - px) * MAP_SCALE
+        dy = (float(ty) - py) * MAP_SCALE
+        limit = MAP_HALF - TARGET_DOT
+        biggest = max(abs(dx), abs(dy))
+        if biggest > limit:
+            squeeze = limit / biggest
+            dx *= squeeze
+            dy *= squeeze
+        color = TARGET_PICKUP_COLOR if kind == "pickup" else TARGET_DROPOFF_COLOR
+        self.target_dot["frameColor"] = color
+        self.target_dot.setPos(dx, 0.03, dy)
+        self.target_dot.show()
+
     def update(
         self,
         position,
         heading_deg: float = 0.0,
         traffic_cars=(),
         pedestrians=(),
+        target=None,
     ) -> None:
-        """Redraw the road grid, traffic and pedestrian dots, and player heading."""
+        """Redraw the road grid, dots, mission target, and player heading."""
         px, py = float(position[0]), float(position[1])
 
         for lines, car_coord, is_vertical in (
@@ -188,5 +219,6 @@ class Minimap:
 
         self._place_dots(self.traffic_dots, traffic_cars, px, py, TRAFFIC_DOT)
         self._place_dots(self.pedestrian_dots, pedestrians, px, py, PEDESTRIAN_DOT)
+        self._place_target(target, px, py)
 
         self.player_marker.setR(-float(heading_deg))

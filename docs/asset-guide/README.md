@@ -8,6 +8,8 @@ This file lists every asset under `assets/`. Add one row before a new asset ente
 | `assets/audio/music_loop.wav` | Audio | Made by this project with `tools/make_audio.py` | MIT (same as this repository) | 8 second looping chord pad for the shell and menus. Synthesized sine waves, no samples. 22050 Hz mono 16-bit, 352,844 bytes. |
 | `assets/audio/ui_click.wav` | Audio | Made by this project with `tools/make_audio.py` | MIT (same as this repository) | Short menu click. Synthesized sine wave, no samples. 22050 Hz mono 16-bit, 3,350 bytes. |
 | `assets/audio/engine_loop.wav` | Audio | Made by this project with `tools/make_audio.py` | MIT (same as this repository) | 2 second seamless engine loop: 75 Hz base tone with harmonics and a half-speed pulse. The game changes pitch with the playback rate. Synthesized sine waves, no samples. 22050 Hz mono 16-bit, 88,244 bytes. |
+| `assets/audio/music_drive.wav` | Audio | Made by this project with `tools/make_audio.py` | MIT (same as this repository) | 8 second seamless synthwave loop for the second radio station (Neon 84): bass line and 16th-note arpeggio over four chords. Frequencies are multiples of 0.125 Hz, so every tone has whole cycles in the loop. Synthesized sine waves, no samples. 22050 Hz mono 16-bit, 352,844 bytes. |
+| `assets/audio/delivery_chime.wav` | Audio | Made by this project with `tools/make_audio.py` | MIT (same as this repository) | Short rising two-tone chime (E5 then A5, 0.45 s) for delivery pickups and dropoffs. Synthesized sine waves, no samples. 22050 Hz mono 16-bit, 19,888 bytes. |
 
 ## Assets made in code
 
@@ -17,6 +19,7 @@ These are not files under `assets/`, but are built at run time by this project's
 - Test lamp: colored boxes in `vice_city/render/scene.py` and `vice_city/render/shapes.py`.
 - City blocks, traffic cars, and pedestrians: colored boxes built at run time with `make_boxes` in `vice_city/render/shapes.py`. Traffic car colors are in `vice_city/traffic/spawner.py`; pedestrian colors are in `vice_city/pedestrians/system.py`.
 - Minimap: DirectGUI frames and an on-screen "N" text in `vice_city/render/minimap.py`.
+- Mission marker: a dotted ring and a floating beacon built with `make_boxes` in `vice_city/render/markers.py`.
 
 ## Rebuilding the car model
 
@@ -32,4 +35,4 @@ The script rewrites `assets/models/car.glb` with the same geometry. Edit the scr
 python tools/make_audio.py
 ```
 
-The script rewrites `assets/audio/music_loop.wav`, `assets/audio/ui_click.wav`, and `assets/audio/engine_loop.wav` with the same sound. Edit the script, not the `.wav` files directly.
+The script rewrites `assets/audio/music_loop.wav`, `assets/audio/ui_click.wav`, `assets/audio/engine_loop.wav`, `assets/audio/music_drive.wav`, and `assets/audio/delivery_chime.wav` with the same sound. Edit the script, not the `.wav` files directly.

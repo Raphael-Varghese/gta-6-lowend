@@ -1,4 +1,4 @@
-"""Small audio manager: one looping music track, an engine loop, and interface effects.
+"""Audio manager: two radio stations, an engine loop, and interface effects.
 
 The volume settings act on real sounds. The music gain is the master volume
 times the music volume; each effect gain is the master volume times the effects
@@ -15,7 +15,13 @@ SOUND_FILES = {
     "music": "music_loop.wav",
     "click": "ui_click.wav",
     "engine": "engine_loop.wav",
+    "chime": "delivery_chime.wav",
 }
+# Radio stations. Station 0 is also SOUND_FILES["music"], loaded first.
+STATION_FILES = (
+    ("Vice FM", "music_loop.wav"),
+    ("Neon 84", "music_drive.wav"),
+)
 
 
 def _unit(value: float, default: float) -> float:
@@ -43,16 +49,15 @@ class AudioManager:
         effects_volume: float = 0.8,
     ) -> None:
         self._loader = loader
-        self._music = None
         self._effects: dict[str, object] = {}
+        self._stations: list[tuple[str, object]] = []
+        self._station_index = 0
         self._music_playing = False
         self.music_gain = 0.0
         self.effects_gain = 0.0
-
         self.engine = EngineSound(None)
-        music = self._load(SOUND_FILES["music"])
-        if music is not None:
-            self._music = music
+
+        self._stations.append((STATION_FILES[0][0], self._load(STATION_FILES[0][1])))
         for name, filename in SOUND_FILES.items():
             if name == "music":
                 continue
@@ -63,16 +68,38 @@ class AudioManager:
                 self.engine = EngineSound(sound)
             else:
                 self._effects[name] = sound
+        for name, filename in STATION_FILES[1:]:
+            self._stations.append((name, self._load(filename)))
         self.apply_volumes(master_volume, music_volume, effects_volume)
 
     @property
     def loaded(self) -> int:
         """Number of sounds that loaded from disk."""
-        return (
-            (1 if self._music is not None else 0)
-            + (1 if self.engine.loaded else 0)
-            + len(self._effects)
-        )
+        stations = sum(1 for _name, sound in self._stations if sound is not None)
+        return stations + (1 if self.engine.loaded else 0) + len(self._effects)
+
+    @property
+    def station_count(self) -> int:
+        return len(self._stations)
+
+    @property
+    def station_names(self) -> tuple[str, ...]:
+        return tuple(name for name, _sound in self._stations)
+
+    @property
+    def station_index(self) -> int:
+        return self._station_index
+
+    @property
+    def station_name(self) -> str:
+        if not self._stations:
+            return "No radio"
+        return self._stations[self._station_index][0]
+
+    def _current_music(self):
+        if not self._stations:
+            return None
+        return self._stations[self._station_index][1]
 
     def _load(self, filename: str):
         try:
@@ -88,25 +115,57 @@ class AudioManager:
         effects = _unit(effects, 0.8)
         self.music_gain = round(master * music, 4)
         self.effects_gain = round(master * effects, 4)
-        if self._music is not None:
-            self._music.setVolume(self.music_gain)
+        for _name, sound in self._stations:
+            if sound is not None:
+                sound.setVolume(self.music_gain)
         for sound in self._effects.values():
             sound.setVolume(self.effects_gain)
         self.engine.apply_gain(self.effects_gain)
 
-    def start_music(self) -> None:
-        """Start the looping music track when it is not already playing."""
-        if self._music is None or self._music_playing:
+    def set_station(self, index: int) -> None:
+        """Switch the radio station. If music is playing, the new station starts."""
+        if not self._stations:
             return
-        self._music.setLoop(True)
-        self._music.setVolume(self.music_gain)
-        self._music.play()
+        index = int(index) % len(self._stations)
+        if index == self._station_index:
+            return
+        was_playing = self._music_playing
+        if was_playing:
+            old = self._current_music()
+            if old is not None:
+                old.stop()
+            self._music_playing = False
+        self._station_index = index
+        new = self._current_music()
+        if new is not None:
+            new.setVolume(self.music_gain)
+            if was_playing:
+                new.setLoop(True)
+                new.play()
+                self._music_playing = True
+
+    def next_station(self) -> None:
+        """Switch to the next radio station, with wrap-around."""
+        if len(self._stations) > 1:
+            self.set_station(self._station_index + 1)
+
+    def start_music(self) -> None:
+        """Start the looping music of the current station when not already playing."""
+        music = self._current_music()
+        if music is None or self._music_playing:
+            return
+        music.setLoop(True)
+        music.setVolume(self.music_gain)
+        music.play()
         self._music_playing = True
 
     def stop_music(self) -> None:
-        if self._music is not None and self._music_playing:
-            self._music.stop()
-            self._music_playing = False
+        if not self._music_playing:
+            return
+        music = self._current_music()
+        if music is not None:
+            music.stop()
+        self._music_playing = False
 
     def start_engine(self) -> None:
         """Start the engine loop when the drive starts."""

@@ -6,6 +6,8 @@ Files written under `assets/audio/`:
 - music_loop.wav: 8 second seamless pad loop, 22050 Hz mono 16-bit.
 - ui_click.wav: short click for menu buttons, 22050 Hz mono 16-bit.
 - engine_loop.wav: 2 second seamless engine loop, 22050 Hz mono 16-bit.
+- music_drive.wav: 8 second seamless synthwave loop for the second radio station.
+- delivery_chime.wav: short two-tone chime for delivery pickups and drop-offs.
 """
 
 from __future__ import annotations
@@ -32,6 +34,18 @@ CLICK_SECONDS = 0.075
 
 ENGINE_SECONDS = 2.0
 ENGINE_BASE_HZ = 75.0  # integer cycles in the loop, so the loop point is seamless
+
+DRIVE_SECONDS = 8.0
+DRIVE_STEP_SECONDS = 0.125  # one sixteenth note at 120 BPM
+# Four 2 second chords: A minor, F major, C major, G major.
+DRIVE_CHORDS = (
+    (110.00, (220.00, 261.75, 329.625)),  # A2 bass, A3 C4 E4 arpeggio
+    (87.25, (174.625, 220.00, 261.75)),  # F2 bass, F3 A3 C4 arpeggio
+    (130.875, (261.75, 329.625, 392.00)),  # C3 bass, C4 E4 G4 arpeggio
+    (98.00, (196.00, 246.875, 293.75)),  # G2 bass, G3 B3 D4 arpeggio
+)
+
+CHIME_SECONDS = 0.45
 
 
 def _write_wav(path: Path, samples: array) -> None:
@@ -107,16 +121,91 @@ def make_engine() -> array:
     return samples
 
 
+def make_drive_music() -> array:
+    """Synthwave loop: a bass line and a 16th-note arpeggio over four chords.
+
+    Every frequency is a multiple of 0.125 Hz, so each tone has a whole number
+    of cycles in the 8 second loop and the loop point is seamless. A 3 ms fade
+    at each edge removes the last tiny step.
+    """
+    total = int(DRIVE_SECONDS * SAMPLE_RATE)
+    buf = [0.0] * total
+    step_len = int(0.12 * SAMPLE_RATE)
+    beat_len = int(0.46 * SAMPLE_RATE)
+    chord_seconds = DRIVE_SECONDS / len(DRIVE_CHORDS)
+    for chord_index, (bass_hz, triad) in enumerate(DRIVE_CHORDS):
+        chord_start = chord_index * chord_seconds
+        # Arpeggio: one triad note per sixteenth note.
+        steps = int(chord_seconds / DRIVE_STEP_SECONDS)
+        for k in range(steps):
+            start = int((chord_start + k * DRIVE_STEP_SECONDS) * SAMPLE_RATE)
+            freq = triad[k % len(triad)]
+            phase_step = 2.0 * math.pi * freq / SAMPLE_RATE
+            for i in range(step_len):
+                if start + i >= total:
+                    break
+                t = i / SAMPLE_RATE
+                env = math.exp(-t / 0.045) * min(1.0, t / 0.004)
+                buf[start + i] += 0.22 * env * math.sin(phase_step * i)
+        # Bass: root (and the fifth on the last beat) per beat.
+        for beat in range(4):
+            start = int((chord_start + beat * 0.5) * SAMPLE_RATE)
+            freq = bass_hz if beat < 3 else bass_hz * 1.5
+            phase_step = 2.0 * math.pi * freq / SAMPLE_RATE
+            for i in range(beat_len):
+                if start + i >= total:
+                    break
+                t = i / SAMPLE_RATE
+                env = math.exp(-t / 0.18) * min(1.0, t / 0.008)
+                wave = math.sin(phase_step * i) + 0.35 * math.sin(2.0 * phase_step * i)
+                buf[start + i] += 0.30 * env * wave
+    peak = max(abs(value) for value in buf) or 1.0
+    scale = 9000.0 / peak
+    fade = int(0.003 * SAMPLE_RATE)
+    samples = array("h")
+    for i, value in enumerate(buf):
+        edge = min(1.0, (i + 1) / fade, (total - i) / fade)
+        sample = int(scale * value * edge)
+        samples.append(max(-32767, min(32767, sample)))
+    return samples
+
+
+def make_chime() -> array:
+    """Short rising two-tone chime for a delivery pickup or drop-off."""
+    total = int(CHIME_SECONDS * SAMPLE_RATE)
+    tones = ((0.0, 0.16, 659.25), (0.12, 0.33, 880.0))
+    buf = [0.0] * total
+    for offset, length, freq in tones:
+        start = int(offset * SAMPLE_RATE)
+        count = int(length * SAMPLE_RATE)
+        phase_step = 2.0 * math.pi * freq / SAMPLE_RATE
+        for i in range(count):
+            if start + i >= total:
+                break
+            t = i / SAMPLE_RATE
+            env = math.exp(-t / 0.085) * min(1.0, t / 0.004)
+            buf[start + i] += env * math.sin(phase_step * i)
+    peak = max(abs(value) for value in buf) or 1.0
+    scale = 9000.0 / peak
+    samples = array("h")
+    for value in buf:
+        sample = int(scale * value)
+        samples.append(max(-32767, min(32767, sample)))
+    return samples
+
+
 def main() -> None:
-    music_path = OUT_DIR / "music_loop.wav"
-    click_path = OUT_DIR / "ui_click.wav"
-    engine_path = OUT_DIR / "engine_loop.wav"
-    _write_wav(music_path, make_music())
-    _write_wav(click_path, make_click())
-    _write_wav(engine_path, make_engine())
-    print(f"Wrote {music_path} ({music_path.stat().st_size} bytes)")
-    print(f"Wrote {click_path} ({click_path.stat().st_size} bytes)")
-    print(f"Wrote {engine_path} ({engine_path.stat().st_size} bytes)")
+    files = (
+        ("music_loop.wav", make_music),
+        ("ui_click.wav", make_click),
+        ("engine_loop.wav", make_engine),
+        ("music_drive.wav", make_drive_music),
+        ("delivery_chime.wav", make_chime),
+    )
+    for filename, builder in files:
+        path = OUT_DIR / filename
+        _write_wav(path, builder())
+        print(f"Wrote {path} ({path.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

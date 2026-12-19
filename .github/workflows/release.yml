@@ -75,21 +75,32 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Stage 10: Pedestrians and City AI"
+          name: "v${{ steps.version.outputs.version }} - Release 1.0: Delivery Runs, Radio, and City"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Stage 10: pedestrians and city AI on the city sidewalks.
+            Version 1.0.0 is the largest build: the city, driving, traffic, pedestrians, audio, HUD, menus, and settings, plus delivery runs and a two-station radio.
 
-            - Up to 16 low-poly people walk around the sidewalk loops of city blocks near the car. Each person is one mesh of 7 colored boxes (84 triangles) and walks one way around its block at 0.9 to 1.5 m/s. The heading blends through corners.
-            - People pause now and then for 1 to 3 seconds. When the player car is close (within 12 m) and moving (over 2 m/s), a person hurries at 1.6 times its walk speed, and a pause ends at once. A stopped or slow car does not cause hurry.
-            - People spawn on sidewalks of loaded chunks at 25 to 110 m from the player, at least 1.6 m apart. A person is removed when it is more than 150 m from the player or its chunk is unloaded. The reset key puts people back around the spawn point. People pause with the game in pause and return with it on resume.
-            - The HUD now shows a pedestrian count under the traffic count. The minimap also shows up to 16 pedestrians as small cyan dots next to the traffic dots.
-            - People have no physics body. The player car drives through them for now. Pedestrian collision and sounds come in later stages.
-            - Use `--self-test` to build the scene without a window and run headless checks. It now also checks pedestrians: sidewalk loop geometry at three blocks, 200 samples per block and direction, spawning, mesh size, walking for 3 simulated seconds, pausing, the hurry reaction, and a 400 m jump that removes old people and refills the ring. Returns exit code 0 on success. The self-test uses a silent audio backend and a temporary settings file.
-            - Use `--benchmark` to start in the game directly, measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. The result now also includes `pedestrians` and `pedestrians_update_max_ms`. `--version` prints the version.
+            **Delivery runs (press M while driving)**
+            - A yellow dotted ring and a floating beacon show a pickup point on a road 50 to 120 m from the car. Drive within 12 m of the center to pick it up.
+            - A pink dropoff point then appears 140 to 320 m away, with a fresh leg timer (25 to 60 s, based on leg length). Reach it to earn cash: $50 base, $0.80 per metre, and $2 per second left on the timer. A new dropoff follows each delivery.
+            - Press M again to cancel. Pausing freezes the timer and hides the marker. If the timer runs out, the run ends and the HUD shows the result. The best cash and delivery count are saved to `%USERPROFILE%\.gta6lowend\records.json` next to the settings file, and survive restarts. Bad records values are clamped safely.
+            - The HUD has a delivery line (pick up / drop off, time left, cash, best) and the minimap shows the active target as a larger yellow or pink dot. When the target is more than 130 m away, the dot stops at the map edge in its direction.
 
-            Pedestrian collision, traffic collision, and traffic or pedestrian sounds come in later stages.
+            **Radio (press N)**
+            - Two generated looping tracks: Vice FM (soft chord pad) and Neon 84 (synthwave bass and 16th-note arpeggio). N switches station and wraps around. The HUD shows the current station. The music volume setting controls both stations.
+            - A new short two-tone chime plays at each pickup and dropoff. The engine and all five sound files are still made in code with sine waves; no outside audio assets are used.
+
+            **Everything from earlier versions**
+            - Seeded procedural city in 100 m streamed chunks with LOD and distance culling, lane-following traffic (up to 12 cars), and sidewalk pedestrians (up to 16 people) with pauses and a hurry reaction to a close moving car.
+            - Bullet raycast car with a follow camera; main menu, pause menu, and settings screen (resolution, display mode, FPS cap, draw distance, master/music/effects volume) that apply at once and are saved. The engine sound follows speed and throttle.
+            - The minimap shows roads, the player dot with heading, traffic dots, and pedestrian dots. The HUD shows speed, FPS, frame time, world counts, delivery, and radio.
+
+            **Self-test and benchmark**
+            - `--self-test` builds the scene without a window and checks the city generator, streaming (including a 10.8 km leak check), traffic, pedestrians, driving and collisions, the shell and every setting, engine audio, HUD and minimap dots (including the target dot edge clamp), delivery logic and records, the world mission marker, radio station switching, and the full mission flow. Returns exit code 0 on success. It uses a silent audio backend and temporary settings and records files.
+            - `--benchmark` starts in the game directly, measures frame times for 10 seconds, saves `benchmark.json`, and quits. The result includes `pedestrians` and `radio_station` as well as the earlier fields. `--version` prints the version.
+
+            **Not in this build:** police, traffic collision with the player car, pedestrian collision with cars, more mission types, and traffic or pedestrian sounds.
 
             The attached `GTA6LowEnd.exe` is a single-file Windows executable built with PyInstaller and Panda3D.
           files: dist/GTA6LowEnd.exe

@@ -1,9 +1,10 @@
-"""Application shell for stage 9 (M8): menus, driving audio, HUD map, and the streamed city."""
+"""Application shell for version 1.0: city, driving, missions, radio, and menus."""
 
 from __future__ import annotations
 
 import json
 import math
+import random
 import statistics
 import tempfile
 import time
@@ -23,6 +24,22 @@ from .audio.engine import (
 from .audio.manager import AudioManager
 from .camera import FollowCamera
 from .input import KeyboardInput
+from .missions.delivery import (
+    DROPOFF,
+    FIRST_MAX_DISTANCE,
+    FIRST_MIN_DISTANCE,
+    IDLE,
+    LEG_MAX_DISTANCE,
+    LEG_MIN_DISTANCE,
+    MAX_TIME_LIMIT,
+    MIN_TIME_LIMIT,
+    PICKUP,
+    TARGET_RADIUS,
+    DeliveryRun,
+    reward_for_leg,
+    sample_road_target,
+    time_limit_for_distance,
+)
 from .paths import asset_path
 from .pedestrians.sidewalk import (
     LOOP_LENGTH,
@@ -44,9 +61,11 @@ from .pedestrians.system import (
     PedestrianSystem,
 )
 from .pedestrians.walker import HURRY_FACTOR, PAUSE, WALK
+from .records import MAX_SCORE, Records, load_records, records_path, save_records
 from .render.fps import FpsCounter, add_fps_task
 from .render.hud import Hud
-from .render.minimap import MAP_RANGE, MAP_SCALE
+from .render.markers import MissionMarker
+from .render.minimap import MAP_HALF, MAP_RANGE, MAP_SCALE, TARGET_DOT
 from .render.scene import build_test_scene, count_triangles
 from .settings import (
     DISPLAY_BORDERLESS,
@@ -95,6 +114,7 @@ from .world.city_generator import BLOCK_GAP, CITY_SEED, MAX_HEIGHT, generate_bui
 from .world.streaming import StreamingWorld
 
 BENCHMARK_WARMUP_SECONDS = 1.0
+MISSION_SEED = 20261119
 STREAMING_TEST_FRAME_SLEEP = 0.0005  # seconds, lets the worker thread run in self-test
 LONG_DRIVE_DISTANCE = 10800.0  # metres: 5 minutes at 36 m/s (about 130 km/h)
 LONG_DRIVE_STEP = 5.0  # metres per streaming update on the long drive check
@@ -114,6 +134,12 @@ class GameApp(ShowBase):
         self._self_test = self_test
         self._settings_file = settings_path()
         self._save_error: str | None = None
+        self._records_file = records_path()
+        self._record_error: str | None = None
+        self.records = load_records(self._records_file)
+        self._mission_rng = random.Random(MISSION_SEED)
+        self.mission = DeliveryRun(best_cash=self.records.best_cash)
+        self._mission_text_cache = ""
         self._fps_task = None
         self._accumulator = 0.0
         self.shell = Shell(PLAYING if start_in_game else MENU)
@@ -140,6 +166,7 @@ class GameApp(ShowBase):
         )
 
         self.hud = Hud(self)
+        self.mission_marker = MissionMarker(self)
         self.menus = GameMenus(
             self,
             lambda: self.settings,
@@ -167,6 +194,8 @@ class GameApp(ShowBase):
         self.hud.set_world_stats(self.streaming.stats)
         self.hud.set_traffic_count(self.traffic.stats.cars)
         self.hud.set_pedestrian_count(len(self.pedestrians.pedestrians))
+        self.hud.set_radio_text(self._radio_text())
+        self._refresh_mission_text()
         self._fps = FpsCounter(self.hud.fps_text)
         self._fps_task = add_fps_task(self.taskMgr, self._fps)
         self.follow_camera = FollowCamera(self.cam, self.car.chassis)
@@ -192,6 +221,9 @@ class GameApp(ShowBase):
         pedestrians = getattr(self, "pedestrians", None)
         if pedestrians is not None:
             pedestrians.shutdown()
+        marker = getattr(self, "mission_marker", None)
+        if marker is not None:
+            marker.destroy()
         streaming = getattr(self, "streaming", None)
         if streaming is not None:
             streaming.shutdown()
@@ -269,6 +301,8 @@ class GameApp(ShowBase):
 
     def _register_shell_keys(self) -> None:
         self.accept("escape", self._on_escape)
+        self.accept("m", self._on_mission_key)
+        self.accept("n", self._on_next_station)
         for key in ("arrow_up", "arrow_down", "arrow_left", "arrow_right", "enter", "space"):
             self.accept(key, self._on_ui_key, [key])
 
@@ -296,6 +330,7 @@ class GameApp(ShowBase):
         self._accumulator = 0.0
         self.input.clear()
         self.audio.stop_engine()
+        self.mission_marker.set_enabled(False)
         self.hud.set_visible(False)
         self.menus.show(state)
         self._set_cursor_hidden(False)
@@ -307,6 +342,88 @@ class GameApp(ShowBase):
         self.hud.set_visible(True)
         self._set_cursor_hidden(True)
         self.audio.start_engine()
+        self.mission_marker.set_enabled(True)
+        self._apply_mission_marker()
+        self.hud.set_radio_text(self._radio_text())
+        self._refresh_mission_text()
+
+    # -- missions, radio, and records --------------------------------------
+
+    def _radio_text(self) -> str:
+        return f"Radio: {self.audio.station_name}  (N: next station)"
+
+    def _mission_text(self) -> str:
+        mission = self.mission
+        best = max(mission.best_cash, self.records.best_cash)
+        if mission.active:
+            verb = "pick up" if mission.state == PICKUP else "drop off"
+            return (
+                f"Delivery: {verb}   Time: {mission.time_left:.0f} s   "
+                f"Cash: ${mission.cash}   Best: ${best}"
+            )
+        if mission.last_result == "timeout":
+            return (
+                f"Delivery: time up (made {mission.deliveries}, ${mission.cash}) "
+                f"- M: start   Best: ${best}"
+            )
+        return f"Delivery: press M to start   Best: ${best}"
+
+    def _refresh_mission_text(self) -> None:
+        text = self._mission_text()
+        if text != self._mission_text_cache:
+            self._mission_text_cache = text
+            self.hud.set_mission_text(text)
+
+    def _apply_mission_marker(self) -> None:
+        if self.mission.active:
+            self.mission_marker.show_target(
+                self.mission.x, self.mission.y, self.mission.state
+            )
+        else:
+            self.mission_marker.clear()
+
+    def _save_records(self) -> None:
+        self._record_error = None
+        try:
+            save_records(self.records, self._records_file)
+        except OSError as exc:
+            self._record_error = str(exc)
+            print(f"Warning: could not save records: {exc}")
+
+    def _on_mission_key(self) -> None:
+        """M starts or cancels a delivery run while driving."""
+        if self.shell.state != PLAYING:
+            return
+        if self.mission.active:
+            self.mission.cancel()
+            self.audio.play_effect("click")
+        elif self.mission.start(self.car.get_state().position, self._mission_rng):
+            self.audio.play_effect("click")
+        self._apply_mission_marker()
+        self._refresh_mission_text()
+
+    def _on_next_station(self) -> None:
+        """N switches the radio to the next station."""
+        self.audio.next_station()
+        self.hud.set_radio_text(self._radio_text())
+
+    def _update_mission(self, dt: float, position) -> None:
+        """Tick the delivery timer and target, save best cash, and animate the marker."""
+        if self.mission.active:
+            event = self.mission.update(dt, position, self._mission_rng)
+            if event in ("picked_up", "delivered"):
+                self.audio.play_effect("chime")
+            if event is not None:
+                self._apply_mission_marker()
+            if event == "delivered" and self.mission.cash > self.records.best_cash:
+                self.records.best_cash = self.mission.cash
+                self.records.best_deliveries = max(
+                    self.records.best_deliveries, self.mission.deliveries
+                )
+                self.mission.best_cash = self.records.best_cash
+                self._save_records()
+        self._refresh_mission_text()
+        self.mission_marker.update(dt)
 
     def _on_play(self) -> None:
         if self.shell.start_game():
@@ -359,6 +476,7 @@ class GameApp(ShowBase):
         self.pedestrians.update(
             dt, state.position, self.streaming.loaded_coords(), car_speed=state.speed_ms
         )
+        self._update_mission(dt, state.position)
         self._update_feedback(dt, inputs, state, stats)
         return task.cont
 
@@ -369,8 +487,17 @@ class GameApp(ShowBase):
             state.speed_ms, inputs.throttle, dt, self.car.tuning.max_speed_ms
         )
         heading = math.degrees(math.atan2(-state.forward.x, state.forward.y))
+        target = (
+            (self.mission.x, self.mission.y, self.mission.state)
+            if self.mission.active
+            else None
+        )
         self.hud.set_map(
-            state.position, heading, self.traffic.cars, self.pedestrians.pedestrians
+            state.position,
+            heading,
+            self.traffic.cars,
+            self.pedestrians.pedestrians,
+            target,
         )
         self.hud.set_world_stats(stats)
         self.hud.set_traffic_count(self.traffic.stats.cars)
@@ -398,6 +525,7 @@ class GameApp(ShowBase):
         self._run_physics_self_test()
         self._run_shell_self_test()
         self._run_audio_hud_self_test()
+        self._run_mission_self_test()
 
     def _run_procedural_self_test(self) -> None:
         """Check the seeded city generator: determinism, bounds, gaps, variety."""
@@ -1224,11 +1352,17 @@ class GameApp(ShowBase):
             raise RuntimeError("A real ClockObject stayed limited at 0 FPS cap")
 
         # 3) Audio gains use master x music and master x effects on real sound handles.
-        for filename in ("music_loop.wav", "ui_click.wav", "engine_loop.wav"):
+        for filename in (
+            "music_loop.wav",
+            "music_drive.wav",
+            "ui_click.wav",
+            "engine_loop.wav",
+            "delivery_chime.wav",
+        ):
             if not asset_path("audio", filename).is_file():
                 raise RuntimeError(f"Missing shell audio file: {filename}")
-        if self.audio.loaded != 3:
-            raise RuntimeError(f"Audio files did not load: {self.audio.loaded} of 3")
+        if self.audio.loaded != 5:
+            raise RuntimeError(f"Audio files did not load: {self.audio.loaded} of 5")
 
         class FakeSound:
             def __init__(self, path):
@@ -1265,17 +1399,26 @@ class GameApp(ShowBase):
 
         fake_loader = FakeLoader()
         fake_audio = AudioManager(fake_loader, master_volume=1.0, music_volume=0.5, effects_volume=0.4)
-        if fake_audio.loaded != 3:
-            raise RuntimeError("Audio manager did not load the music, click, and engine sounds")
-        fake_music, fake_click, fake_engine = fake_loader.sounds
+        if fake_audio.loaded != 5:
+            raise RuntimeError("Audio manager did not load all five sound files")
+        fake_music, fake_click, fake_engine, fake_chime, fake_drive = fake_loader.sounds
         if (
             not fake_music.path.endswith("music_loop.wav")
             or not fake_click.path.endswith("ui_click.wav")
             or not fake_engine.path.endswith("engine_loop.wav")
+            or not fake_chime.path.endswith("delivery_chime.wav")
+            or not fake_drive.path.endswith("music_drive.wav")
         ):
             raise RuntimeError("Audio manager loaded the wrong sound files")
-        if abs(fake_music.volume - 0.5) > 1e-9 or abs(fake_click.volume - 0.4) > 1e-9:
+        if (
+            abs(fake_music.volume - 0.5) > 1e-9
+            or abs(fake_click.volume - 0.4) > 1e-9
+            or abs(fake_chime.volume - 0.4) > 1e-9
+            or abs(fake_drive.volume - 0.5) > 1e-9
+        ):
             raise RuntimeError("Initial music and effects gains are wrong")
+        if fake_audio.station_count != 2 or fake_audio.station_names != ("Vice FM", "Neon 84"):
+            raise RuntimeError(f"Radio stations are wrong: {fake_audio.station_names}")
         fake_audio.start_music()
         fake_audio.start_music()
         if fake_music.plays != 1 or not fake_music.loop:
@@ -1283,14 +1426,43 @@ class GameApp(ShowBase):
         fake_audio.play_effect("click")
         if fake_click.plays != 1:
             raise RuntimeError("Click effect did not play")
+        fake_audio.play_effect("chime")
+        if fake_chime.plays != 1:
+            raise RuntimeError("Delivery chime effect did not play")
+        fake_audio.next_station()
+        if (
+            fake_audio.station_name != "Neon 84"
+            or fake_audio.station_index != 1
+            or fake_music.stops != 1
+            or fake_drive.plays != 1
+            or not fake_drive.loop
+        ):
+            raise RuntimeError("Radio did not switch to the second station while playing")
+        fake_audio.next_station()
+        if (
+            fake_audio.station_name != "Vice FM"
+            or fake_drive.stops != 1
+            or fake_music.plays != 2
+        ):
+            raise RuntimeError("Radio did not wrap back to the first station")
         fake_audio.apply_volumes(0.5, 0.5, 0.4)
-        if abs(fake_music.volume - 0.25) > 1e-9 or abs(fake_click.volume - 0.2) > 1e-9:
+        if (
+            abs(fake_music.volume - 0.25) > 1e-9
+            or abs(fake_drive.volume - 0.25) > 1e-9
+            or abs(fake_click.volume - 0.2) > 1e-9
+            or abs(fake_chime.volume - 0.2) > 1e-9
+        ):
             raise RuntimeError("Volume changes did not reach the playing sounds")
         fake_audio.apply_volumes(0.0, 1.0, 1.0)
-        if fake_music.volume != 0.0 or fake_click.volume != 0.0:
+        if (
+            fake_music.volume != 0.0
+            or fake_drive.volume != 0.0
+            or fake_click.volume != 0.0
+            or fake_chime.volume != 0.0
+        ):
             raise RuntimeError("Master volume 0 did not mute the sounds")
         fake_audio.shutdown()
-        if fake_music.stops != 1:
+        if fake_music.stops != 2 or fake_drive.stops != 1:
             raise RuntimeError("Audio shutdown did not stop the music")
 
         # 4) Settings file: full save/load, bad values, old fullscreen field, corrupt file.
@@ -1663,7 +1835,7 @@ class GameApp(ShowBase):
         manager = AudioManager(
             loader, master_volume=1.0, music_volume=0.7, effects_volume=0.8
         )
-        if manager.loaded != 3 or not manager.engine.loaded:
+        if manager.loaded != 5 or not manager.engine.loaded:
             raise RuntimeError(f"Engine sound did not load: {manager.loaded} sounds")
         fake_engine = loader.sounds[2]
         if not fake_engine.path.endswith("engine_loop.wav"):
@@ -1719,10 +1891,12 @@ class GameApp(ShowBase):
             raise RuntimeError("Audio shutdown did not stop the engine")
 
         # The real (silent backend) engine handle also accepts play rate changes.
-        if self.audio.loaded != 3 or not self.audio.engine.loaded:
+        if self.audio.loaded != 5 or not self.audio.engine.loaded:
             raise RuntimeError(
                 f"Engine audio file did not load in the game: {self.audio.loaded} sounds"
             )
+        if self.audio.station_count != 2 or self.audio.station_names != ("Vice FM", "Neon 84"):
+            raise RuntimeError(f"Real radio stations are wrong: {self.audio.station_names}")
         self.audio.start_engine()
         self.audio.update_engine(max_speed * 0.5, 1.0, 0.1, max_speed)
         self.audio.stop_engine()
@@ -1815,6 +1989,36 @@ class GameApp(ShowBase):
         if not pedestrian_dots[0].isHidden():
             raise RuntimeError("A pedestrian dot stayed on the map with no pedestrians")
 
+        # Mission target dot on the map: shows inside the map, clamps at the edge.
+        target_dot = minimap.target_dot
+        hud.set_map((53.0, -27.0, 0.82), 0.0, [], [], (93.0, -27.0, "pickup"))
+        if (
+            target_dot.isHidden()
+            or abs(target_dot.getX() - 40.0 * MAP_SCALE) > 1e-6
+            or abs(target_dot.getZ()) > 1e-6
+        ):
+            raise RuntimeError("A pickup target dot is missing or misplaced")
+        hud.set_map((53.0, -27.0, 0.82), 0.0, [], [], (-347.0, -27.0, "dropoff"))
+        target_limit = MAP_HALF - TARGET_DOT
+        if (
+            target_dot.isHidden()
+            or abs(target_dot.getX() + target_limit) > 1e-6
+            or abs(target_dot.getZ()) > 1e-6
+        ):
+            raise RuntimeError("A far dropoff target dot did not stop at the map edge")
+        target_color = target_dot["frameColor"]
+        if abs(target_color[0] - 1.0) > 1e-6 or abs(target_color[1] - 0.35) > 1e-6:
+            raise RuntimeError("The dropoff target dot color is wrong")
+        hud.set_map((53.0, -27.0, 0.82), 0.0, [], [])
+        if not target_dot.isHidden():
+            raise RuntimeError("The target dot stayed on the map with no mission target")
+        hud.set_mission_text("Delivery: pick up   Time: 30 s")
+        if hud.mission_text.getText() != "Delivery: pick up   Time: 30 s":
+            raise RuntimeError("Mission HUD text was not set")
+        hud.set_radio_text("Radio: Vice FM")
+        if hud.radio_text.getText() != "Radio: Vice FM":
+            raise RuntimeError("Radio HUD text was not set")
+
         # 4) Play/pause flow: the engine and HUD follow the shell state.
         self.shell = Shell(MENU)
         self.menus.show(MENU)
@@ -1868,6 +2072,392 @@ class GameApp(ShowBase):
             "pedestrian_dots": len(pedestrian_dots),
         }
 
+    def _run_mission_self_test(self) -> None:
+        """Check delivery logic, records, mission marker, radio keys, and the run flow."""
+        # 1) Pure delivery logic: targets, timer, pickup, dropoff, cash, timeout, cancel.
+        focus = (3.0, -94.0)  # on a road lane near the spawn area
+        rng = random.Random(MISSION_SEED)
+        run = DeliveryRun()
+        if run.active or run.state != IDLE:
+            raise RuntimeError("A new delivery run is not idle")
+        if not run.start(focus, rng) or run.state != PICKUP or not run.active:
+            raise RuntimeError("Delivery run did not start at a pickup")
+        dist = math.hypot(run.x - focus[0], run.y - focus[1])
+        if not (FIRST_MIN_DISTANCE - 1e-6 <= dist <= FIRST_MAX_DISTANCE + 1e-6):
+            raise RuntimeError(f"Pickup target is {dist:.1f} m from the car")
+        if not is_on_road(run.x, run.y):
+            raise RuntimeError("Pickup target is not on a road")
+        if (
+            abs(run.time_left - time_limit_for_distance(dist)) > 1e-6
+            or not (MIN_TIME_LIMIT <= run.time_limit <= MAX_TIME_LIMIT)
+        ):
+            raise RuntimeError(f"Pickup timer is wrong: {run.time_left} for {dist:.1f} m")
+        if run.start(focus, rng):
+            raise RuntimeError("A second run started while one was active")
+        if run.update(1.0, focus, rng) is not None:
+            raise RuntimeError("The delivery run fired an event away from the target")
+        if abs(run.time_left - (run.time_limit - 1.0)) > 1e-6:
+            raise RuntimeError("The delivery timer did not count down by 1 second")
+        outside = (run.x + TARGET_RADIUS + 0.5, run.y)
+        if run.update(0.0, outside, rng) is not None or run.state != PICKUP:
+            raise RuntimeError("The pickup ring is larger than 12 m")
+        edge = (run.x - TARGET_RADIUS + 0.5, run.y)
+        event = run.update(0.0, edge, rng)
+        if event != "picked_up" or run.state != DROPOFF or run.last_result != "picked_up":
+            raise RuntimeError(
+                f"Reaching the pickup did not give a dropoff: {event}, {run.state}"
+            )
+        leg = math.hypot(run.x - edge[0], run.y - edge[1])
+        if not (LEG_MIN_DISTANCE - 1e-6 <= leg <= LEG_MAX_DISTANCE + 1e-6):
+            raise RuntimeError(f"Dropoff is {leg:.1f} m from the pickup")
+        if not is_on_road(run.x, run.y):
+            raise RuntimeError("Dropoff target is not on a road")
+        if abs(run.time_left - time_limit_for_distance(leg)) > 1e-6:
+            raise RuntimeError("Dropoff timer is wrong")
+        if run.cash != 0 or run.deliveries != 0:
+            raise RuntimeError("Cash or deliveries changed at pickup")
+
+        # Finish the leg: reward from base, leg distance, and time left.
+        dropoff_pos = (run.x, run.y)
+        time_left_before = run.time_left
+        event = run.update(0.0, dropoff_pos, rng)
+        expected_reward = reward_for_leg(leg, time_left_before)
+        if event != "delivered" or run.last_result != "delivered":
+            raise RuntimeError(f"Reaching the dropoff did not deliver: {event}")
+        if (
+            run.cash != expected_reward
+            or run.last_reward != expected_reward
+            or run.deliveries != 1
+        ):
+            raise RuntimeError(
+                f"Delivery reward is wrong: cash {run.cash}, expected {expected_reward}"
+            )
+        if run.best_cash != expected_reward:
+            raise RuntimeError("Best cash did not follow the first delivery")
+        if run.state != DROPOFF or not run.active:
+            raise RuntimeError("A new dropoff did not follow the delivery")
+        leg2 = math.hypot(run.x - dropoff_pos[0], run.y - dropoff_pos[1])
+        if not (LEG_MIN_DISTANCE - 1e-6 <= leg2 <= LEG_MAX_DISTANCE + 1e-6):
+            raise RuntimeError(f"The next dropoff is {leg2:.1f} m away")
+        if abs(run.time_left - run.time_limit) > 1e-6:
+            raise RuntimeError("The next dropoff timer did not reset")
+
+        # A second delivery adds cash; the timer then runs out and ends the run.
+        second_time = run.time_left
+        run.update(0.0, (run.x, run.y), rng)
+        expected_cash = expected_reward + reward_for_leg(leg2, second_time)
+        if run.deliveries != 2 or run.cash != expected_cash or run.best_cash != expected_cash:
+            raise RuntimeError(
+                f"Second delivery is wrong: cash {run.cash}, expected {expected_cash}"
+            )
+        best = run.best_cash
+        event = run.update(run.time_left + 0.01, focus, rng)
+        if event != "timeout" or run.active or run.state != IDLE:
+            raise RuntimeError("The delivery run did not end when the timer ran out")
+        if run.time_left != 0.0 or run.last_result != "timeout":
+            raise RuntimeError("The timed-out run kept time or a wrong result")
+        if not run.start(focus, rng) or run.cash != 0 or run.deliveries != 0:
+            raise RuntimeError("A new run did not reset cash and deliveries")
+        if run.best_cash != best:
+            raise RuntimeError("A new run did not keep the best cash")
+        if not run.cancel() or run.active or run.last_result != "cancelled":
+            raise RuntimeError("Cancel did not stop the run")
+        if run.cancel():
+            raise RuntimeError("Cancel worked on an idle run")
+        if not (run.start(focus, rng) and run.best_cash == best):
+            raise RuntimeError("Best cash did not survive a cancelled run")
+        run.cancel()
+
+        # Road target sampling: on the road and inside the requested ring.
+        sampled = 0
+        for spot in ((0.0, -20.0), (1350.0, -720.0), (-410.0, 880.0)):
+            for _ in range(60):
+                target = sample_road_target(rng, spot, 60.0, 180.0)
+                if target is None:
+                    raise RuntimeError("Road target sampling failed inside the ring")
+                d = math.hypot(target[0] - spot[0], target[1] - spot[1])
+                if not (60.0 - 1e-6 <= d <= 180.0 + 1e-6) or not is_on_road(*target):
+                    raise RuntimeError("Sampled road target is off the road or out of the ring")
+                sampled += 1
+        if sample_road_target(rng, focus, 5000.0, 6000.0, attempts=30) is not None:
+            raise RuntimeError("Road target sampling found an impossible point")
+
+        # 2) Mission marker: ring, beacon spin and bob, kind switch, menu hide, clear.
+        marker = self.mission_marker
+        marker.set_enabled(True)
+        marker.clear()
+        if not marker.root.isHidden():
+            raise RuntimeError("The mission marker is visible with no target")
+        marker.show_target(12.5, -20.0, "pickup")
+        if marker.root.isHidden():
+            raise RuntimeError("The mission marker did not show a pickup target")
+        if abs(marker.root.getX() - 12.5) > 1e-4 or abs(marker.root.getY() + 20.0) > 1e-4:
+            raise RuntimeError("The mission marker is not at the target")
+        if (
+            marker._kind_nodes["pickup"].isHidden()
+            or not marker._kind_nodes["dropoff"].isHidden()
+        ):
+            raise RuntimeError("The mission marker did not show the pickup ring only")
+        ring_tris = count_triangles(marker.rings["pickup"])
+        beacon_tris = count_triangles(marker.beacons["pickup"])
+        if ring_tris != 24 * 12 or beacon_tris != 3 * 12:
+            raise RuntimeError(
+                f"Marker mesh triangle counts are wrong: {ring_tris}, {beacon_tris}"
+            )
+        beacon = marker.beacons["pickup"]
+        z0, h0 = beacon.getZ(), beacon.getH()
+        marker.update(0.5)
+        z1, h1 = beacon.getZ(), beacon.getH()
+        marker.update(0.5)
+        z2, h2 = beacon.getZ(), beacon.getH()
+        if (
+            abs(((h1 - h0) % 360.0) - 45.0) > 1e-3
+            or abs(((h2 - h1) % 360.0) - 45.0) > 1e-3
+        ):
+            raise RuntimeError("The marker beacon did not spin at 90 degrees per second")
+        if abs(z1 - z0) < 1e-3 or abs(z2 - z1) < 1e-3:
+            raise RuntimeError("The marker beacon did not bob")
+        if max(z0, z1, z2) > 4.5 or min(z0, z1, z2) < 1.9:
+            raise RuntimeError("The marker beacon bobbed out of range")
+        marker.show_target(-30.0, 44.0, "dropoff")
+        if (
+            not marker._kind_nodes["pickup"].isHidden()
+            or marker._kind_nodes["dropoff"].isHidden()
+        ):
+            raise RuntimeError("The mission marker did not switch to the dropoff ring")
+        marker.set_enabled(False)
+        if not marker.root.isHidden():
+            raise RuntimeError("The mission marker stayed visible behind a menu")
+        marker.set_enabled(True)
+        if marker.root.isHidden():
+            raise RuntimeError("The mission marker did not come back after the menu")
+        marker.clear()
+        if not marker.root.isHidden():
+            raise RuntimeError("The mission marker did not clear")
+        try:
+            marker.show_target(0.0, 0.0, "unknown")
+            raise RuntimeError("An unknown marker kind was accepted")
+        except ValueError:
+            pass
+
+        # 3) Records file and the full mission flow through the app with real widgets.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            rec_path = tmp_dir / "unit_records.json"
+            if load_records(rec_path) != Records():
+                raise RuntimeError("A missing records file did not give zero scores")
+            save_records(Records(best_cash=1234, best_deliveries=5), rec_path)
+            loaded = load_records(rec_path)
+            if loaded.best_cash != 1234 or loaded.best_deliveries != 5:
+                raise RuntimeError(f"Records did not round-trip: {loaded}")
+            if rec_path.with_name(rec_path.name + ".tmp").exists():
+                raise RuntimeError("A temporary records file was left behind")
+            bad_path = tmp_dir / "bad.json"
+            bad_path.write_text(
+                json.dumps({"best_cash": -50, "best_deliveries": "x"}), encoding="utf-8"
+            )
+            bad = load_records(bad_path)
+            if bad.best_cash != 0 or bad.best_deliveries != 0:
+                raise RuntimeError(f"Bad records were not clamped: {bad}")
+            big_path = tmp_dir / "big.json"
+            big_path.write_text(
+                json.dumps({"best_cash": 999999999999, "best_deliveries": True}),
+                encoding="utf-8",
+            )
+            big = load_records(big_path)
+            if big.best_cash != MAX_SCORE or big.best_deliveries != 0:
+                raise RuntimeError(f"Out-of-range records were not clamped: {big}")
+            broken = tmp_dir / "broken.json"
+            broken.write_text("{not json", encoding="utf-8")
+            if load_records(broken) != Records():
+                raise RuntimeError("A broken records file did not give zero scores")
+
+            original_play = self.audio.play_effect
+            played = []
+
+            def record_play(name="click"):
+                played.append(name)
+                original_play(name)
+
+            self.audio.play_effect = record_play
+            original_records_file = self._records_file
+            original_records = self.records
+            original_mission = self.mission
+            original_rng = self._mission_rng
+            original_station = self.audio.station_index
+            info = {}
+            try:
+                self._records_file = tmp_dir / "live_records.json"
+                self.records = Records()
+                self.mission = DeliveryRun()
+                self._mission_rng = random.Random(MISSION_SEED)
+                self._mission_text_cache = ""
+                self.mission_marker.clear()
+                self.audio.stop_music()
+                self.shell = Shell(MENU)
+                self.menus.show(MENU)
+                self.input.clear()
+                self.menus.main_screen.rows[0].button["command"]()  # Play
+                if self.shell.state != PLAYING:
+                    raise RuntimeError("Play did not start the drive for the mission check")
+
+                # M starts a run: pickup target, marker, map dot, HUD text, radio line.
+                self._on_mission_key()
+                if not self.mission.active or self.mission.state != PICKUP:
+                    raise RuntimeError("The M key did not start a delivery run")
+                if (
+                    self.mission_marker.root.isHidden()
+                    or self.mission_marker.kind != "pickup"
+                ):
+                    raise RuntimeError("The pickup marker did not show in the world")
+                if not self.hud.mission_text.getText().startswith("Delivery: pick up"):
+                    raise RuntimeError(
+                        f"Mission HUD text is wrong: {self.hud.mission_text.getText()!r}"
+                    )
+                if (
+                    self.hud.radio_text.getText()
+                    != "Radio: Vice FM  (N: next station)"
+                ):
+                    raise RuntimeError(
+                        f"Radio HUD text is wrong: {self.hud.radio_text.getText()!r}"
+                    )
+                self._update_feedback(
+                    0.0, CarInputs(), self.car.get_state(), self.streaming.stats
+                )
+                target_dot = self.hud.minimap.target_dot
+                if target_dot.isHidden():
+                    raise RuntimeError("The pickup target dot did not show on the map")
+
+                # N switches the radio station and wraps around.
+                self._on_next_station()
+                if (
+                    self.audio.station_name != "Neon 84"
+                    or self.hud.radio_text.getText()
+                    != "Radio: Neon 84  (N: next station)"
+                ):
+                    raise RuntimeError("The N key did not switch the radio station")
+                self._on_next_station()
+                if self.audio.station_name != "Vice FM":
+                    raise RuntimeError("The radio did not wrap back to the first station")
+
+                # Drive to the pickup: chime, dropoff target, marker, map dot, HUD.
+                self.car.teleport(self.mission.x, self.mission.y, 0.0)
+                self._update_mission(0.016, self.car.get_state().position)
+                if self.mission.state != DROPOFF or self.mission.last_result != "picked_up":
+                    raise RuntimeError("Reaching the pickup did not switch to a dropoff")
+                if not played or played[-1] != "chime":
+                    raise RuntimeError("The pickup did not play the chime")
+                if self.mission_marker.kind != "dropoff" or self.mission_marker.root.isHidden():
+                    raise RuntimeError("The dropoff marker did not show after the pickup")
+                if abs(self.mission_marker.root.getX() - self.mission.x) > 1e-4:
+                    raise RuntimeError("The marker did not move to the dropoff target")
+                self._update_feedback(
+                    0.016, CarInputs(), self.car.get_state(), self.streaming.stats
+                )
+                if target_dot.isHidden():
+                    raise RuntimeError("The dropoff target dot did not show on the map")
+                if not self.hud.mission_text.getText().startswith("Delivery: drop off"):
+                    raise RuntimeError(
+                        f"Dropoff HUD text is wrong: {self.hud.mission_text.getText()!r}"
+                    )
+
+                # Drive to the dropoff: cash, chime, saved best score, new dropoff.
+                self.car.teleport(self.mission.x, self.mission.y, 0.0)
+                self._update_mission(0.016, self.car.get_state().position)
+                if self.mission.deliveries != 1 or self.mission.cash <= 0:
+                    raise RuntimeError(f"The delivery did not pay cash: {self.mission.cash}")
+                if not played or played[-1] != "chime":
+                    raise RuntimeError("The delivery did not play the chime")
+                if self.records.best_cash != self.mission.cash:
+                    raise RuntimeError("The best cash record did not update")
+                saved_records = json.loads(self._records_file.read_text(encoding="utf-8"))
+                if saved_records.get("best_cash") != self.mission.cash:
+                    raise RuntimeError(f"Best cash was not saved: {saved_records}")
+                if self._records_file.with_name(
+                    self._records_file.name + ".tmp"
+                ).exists():
+                    raise RuntimeError("A temporary records file was left behind")
+                delivered_cash = self.mission.cash
+                if self._mission_text_cache.find(f"Cash: ${delivered_cash}") < 0:
+                    raise RuntimeError(f"Cash is missing from the HUD: {self._mission_text_cache!r}")
+
+                # Pause hides the marker and freezes the timer; resume brings both back.
+                timer_before = self.mission.time_left
+                self._on_escape()
+                if self.shell.state != PAUSED or not self.mission_marker.root.isHidden():
+                    raise RuntimeError("Pause did not hide the mission marker")
+                self._on_escape()
+                if self.shell.state != PLAYING or self.mission_marker.root.isHidden():
+                    raise RuntimeError("Resume did not show the mission marker again")
+                if abs(self.mission.time_left - timer_before) > 1e-9:
+                    raise RuntimeError("The mission timer ran while paused")
+
+                # Let the timer run out: run ends, marker clears, HUD says time up.
+                self.mission.time_left = 0.05
+                far = (self.car.get_state().position.x + 600.0, self.car.get_state().position.y)
+                self._update_mission(0.1, far)
+                if self.mission.active or self.mission.last_result != "timeout":
+                    raise RuntimeError("The delivery run did not end on a time out")
+                if not self.mission_marker.root.isHidden():
+                    raise RuntimeError("The mission marker stayed after a time out")
+                if "time up" not in self.hud.mission_text.getText():
+                    raise RuntimeError(
+                        f"Time-up HUD text is wrong: {self.hud.mission_text.getText()!r}"
+                    )
+                self._update_feedback(
+                    0.016, CarInputs(), self.car.get_state(), self.streaming.stats
+                )
+                if not target_dot.isHidden():
+                    raise RuntimeError("The target dot stayed on the map after a time out")
+                if self.records.best_cash != delivered_cash:
+                    raise RuntimeError("Best cash was lost when the run timed out")
+
+                # M also cancels an active run.
+                self.car.reset()
+                self._on_mission_key()
+                if not self.mission.active:
+                    raise RuntimeError("M did not start a second delivery run")
+                self._on_mission_key()
+                if self.mission.active or self.mission.last_result != "cancelled":
+                    raise RuntimeError("M did not cancel the active delivery run")
+                self._update_mission(0.016, self.car.get_state().position)
+                if not self.mission_marker.root.isHidden():
+                    raise RuntimeError("The marker stayed after cancelling the run")
+
+                info = {
+                    "targets_sampled": sampled,
+                    "first_leg_m": round(dist, 2),
+                    "first_delivery_cash": delivered_cash,
+                    "records_best_cash": self.records.best_cash,
+                    "radio_stations": self.audio.station_count,
+                }
+            finally:
+                self.audio.play_effect = original_play
+                self._records_file = original_records_file
+                self.records = original_records
+                self.mission = original_mission
+                self._mission_rng = original_rng
+                self._mission_text_cache = ""
+                self.audio.stop_music()
+                self.audio.set_station(original_station)
+                self.mission_marker.clear()
+                self.mission_marker.set_enabled(True)
+                self.shell = Shell(MENU)
+                self.menus.hide_all()
+                self.hud.set_visible(True)
+                self.input.clear()
+                self.hud.set_mission_text("Delivery: press M to start   Best: $0")
+                self.hud.set_radio_text("Radio: --")
+                self.car.reset()
+                self.streaming.preload(self.car.get_state().position)
+                self.traffic.preload(
+                    self.car.get_state().position, self.streaming.loaded_coords()
+                )
+                self.pedestrians.preload(
+                    self.car.get_state().position, self.streaming.loaded_coords()
+                )
+        self._mission_test_info = info
+
     def start_benchmark(self, seconds: float, out_path: Path | None = None) -> None:
         """Measure frame times for `seconds` (after a warm-up), save the result, then quit."""
         clock = ClockObject.getGlobalClock()
@@ -1916,6 +2506,7 @@ class GameApp(ShowBase):
             "buildings_loaded": self.streaming.stats.buildings,
             "traffic_cars": len(self.traffic.cars),
             "pedestrians": len(self.pedestrians.pedestrians),
+            "radio_station": self.audio.station_name,
             "streaming_update_max_ms": round(self.streaming.max_update_ms, 3),
             "traffic_update_max_ms": round(self.traffic.max_update_ms, 3),
             "pedestrians_update_max_ms": round(self.pedestrians.max_update_ms, 3),
