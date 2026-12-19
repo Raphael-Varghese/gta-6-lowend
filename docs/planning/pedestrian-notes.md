@@ -58,7 +58,14 @@ Each chunk block has a sidewalk strip around its interior, between 6 m (`ROAD_HA
 
 ## Windows build check (GitHub Actions, v0.10.0)
 
-Filled in after the workflow run.
+| Check | Result |
+| --- | --- |
+| Python self-test on Windows (`python main.py --self-test`) | passed (7 s step time) |
+| EXE build | passed (80 s step time) |
+| EXE self-test smoke test (`GTA6LowEnd.exe --self-test`) | passed (11 s step time) |
+| Release | v0.10.0 published with `GTA6LowEnd.exe` (63,975,222 bytes); range GET returned HTTP 206 |
+
+GitHub Actions run 50420948578 for commit `d0ac14e` completed with success (job total 135 s).
 
 ## Not checked
 
