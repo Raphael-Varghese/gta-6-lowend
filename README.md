@@ -6,11 +6,15 @@ An independent personal project exploring an open-world, Vice City-inspired 3D d
 
 ## Project Status
 
-**Stage 8 complete: game shell (M7)**
+**Stage 9 complete: audio and HUD (M8)**
 
-Version 0.8.0 adds the main menu, pause menu, settings screen, and volume control.
+Version 0.9.0 adds the driving engine sound and a minimap.
 
-The game opens on a main menu with Play, Settings, and Quit. Esc pauses a drive and freezes the car, traffic, and world streaming. The pause menu has Resume, Settings, Main Menu, and Quit. The settings screen changes resolution, display mode (windowed, borderless fullscreen, fullscreen), FPS cap (30, 60, 90, 120, 144, or uncapped), draw distance (100 to 300 m), and master, music, and effects volume in 10% steps. Each change takes effect at once and is saved to `.gta6lowend/settings.json` in the user folder. A settings file from version 0.7.0 or earlier moves its old fullscreen flag to the new display mode field. Menus work with the mouse and with the keyboard: Up/Down selects, Left/Right changes a setting, Enter or Space chooses, and Esc goes back. The HUD is hidden behind menu screens, and the mouse cursor is shown in menus and hidden while driving. The shell also plays a short generated music loop and a menu click, so the volume settings control real sounds. Engine and traffic audio come in a later stage.
+A generated engine loop plays while driving. Its pitch and volume follow the car speed and throttle: a low idle tone at rest, a higher pitch and volume with throttle or speed, and the highest pitch and level at full speed and full throttle. The engine is an effect, so the master and effects volume settings control it. It starts when a drive starts or resumes and stops in pause, settings, and the main menu. One looping music track has played since version 0.8.0; it continues from the main menu through driving, pause, and settings. The menu click is unchanged. All three sounds are made in code with sine waves; there are no outside audio assets.
+
+The HUD shows the speed in km/h and a north-up minimap in the bottom-right corner. The map shows the roads within 130 m of the car, a player dot at the centre with a short nose for the heading, and up to 12 traffic cars as yellow dots. The map and the rest of the HUD are hidden behind menus.
+
+The game opens on a main menu with Play, Settings, and Quit. Esc pauses a drive and freezes the car, traffic, world streaming, and engine sound. The pause menu has Resume, Settings, Main Menu, and Quit. The settings screen changes resolution, display mode (windowed, borderless fullscreen, fullscreen), FPS cap (30, 60, 90, 120, 144, or uncapped), draw distance (100 to 300 m), and master, music, and effects volume in 10% steps. Each change takes effect at once and is saved to `.gta6lowend/settings.json` in the user folder. A settings file from version 0.7.0 or earlier moves its old fullscreen flag to the new display mode field. Menus work with the mouse and with the keyboard: Up/Down selects, Left/Right changes a setting, Enter or Space chooses, and Esc goes back. The HUD is hidden behind menu screens, and the mouse cursor is shown in menus and hidden while driving.
 
 The city is built from a seed. Each chunk has one city block inside its sidewalks, split into four lots. A per-chunk random number stream seeded from the world seed and the chunk coordinate places one or two buildings on each lot, or leaves a low plaza. Buildings pick a pastel color, window bands on the two facades that face the roads, and a height that falls with distance from the city centre, so tall towers cluster near the origin and lower buildings stand farther out. The same chunk always gets the same buildings, and a different world seed gives a different city. Roads, sidewalks, and twelve lamp posts stay fixed per chunk.
 
@@ -18,9 +22,9 @@ The city still streams as 100 m chunks: a 3x3 grid around the car, a background 
 
 Traffic cars follow right-hand lanes on the road grid. Each car drives at 10 to 15 m/s, slows down behind another car in the same lane, and goes straight, right, or left at each junction. No car makes a U-turn. Up to 12 cars are active. Cars spawn on loaded road chunks 55 to 130 m from the player, at least 16 m apart. A car is removed when it is more than 190 m from the player or when its road chunk is unloaded. The reset key puts traffic back around the spawn point. Traffic cars are simple lane-following agents with no Bullet physics, so the player car can drive through them for now.
 
-The car uses a Bullet raycast vehicle with four wheels, rear-wheel drive, brakes, a handbrake, and steering that reduces at speed. Sidewalks, building walls, and lamp poles have Bullet collision, so the car climbs the curb, stops at walls, and stops at lamp posts. A follow camera stays behind the car. The screen shows the speed in km/h, the FPS counter, the frame time, the loaded chunk counts, the loaded building count, and the traffic count.
+The car uses a Bullet raycast vehicle with four wheels, rear-wheel drive, brakes, a handbrake, and steering that reduces at speed. Sidewalks, building walls, and lamp poles have Bullet collision, so the car climbs the curb, stops at walls, and stops at lamp posts. A follow camera stays behind the car. The screen shows the speed in km/h, the FPS counter, the frame time, the loaded chunk counts, the loaded building count, the traffic count, and the minimap.
 
-Pedestrians, traffic collision with the player car, and driving audio (engine and traffic sounds) are not in the game yet; they come in later stages.
+Pedestrians, traffic collision with the player car, and traffic sounds (the engines of other cars) are not in the game yet; they come in later stages.
 
 ### Controls
 
@@ -135,10 +139,11 @@ gta-6-lowend/
 7. Procedural city: seeded building placement over many streamed chunks. (done, v0.6.0)
 8. City traffic: lane-following cars on the road graph, spawned near the player and removed behind it. (done, v0.7.0)
 9. Game shell: main menu, pause, settings, and volume control. (done, v0.8.0)
-10. Pedestrians and city AI.
-11. Missions and gameplay systems.
-12. Driving audio, map dot, and presentation.
-13. Optimization and packaging.
+10. Audio and HUD: engine sound, one music track, speed HUD, and map dot. (done, v0.9.0)
+11. Pedestrians and city AI.
+12. Missions and gameplay systems.
+13. Presentation and radio stations.
+14. Optimization and packaging.
 
 Each milestone depends on testing the previous one. The complete feature set is not expected to exist in the first playable build.
 
@@ -156,12 +161,12 @@ python main.py
 Options:
 
 - `python main.py --version` prints the version.
-- `python main.py --self-test` builds the scene without a window, runs short city layout checks (same seed and chunk give the same layout, lots stay inside the block and do not overlap, variety across 9 x 9 chunks), streaming checks (3x3 chunk grid, LOD counts, distance culling, border crossing, a 10.8 km leak check), traffic checks (36 junction paths join the lanes and stay inside the intersection, 12 cars spawn on right-hand lanes 55 to 130 m away and at least 16 m apart, all cars move at least 15 m in 3 simulated seconds without leaving the road or jumping, and a 400 m jump removes the old cars and spawns new ones near the player), driving checks (throttle, brake, handbrake, steering, reset, building collision, lamp collision), and shell checks (all four screens and their transitions, window properties for the three display modes, the FPS cap clock mode, every setting changed through the real settings screen and saved to a temporary file, clamping of bad values, migration of old settings files, actual culling at 100 m and 300 m draw distance, audio gains and sound handles, mouse commands, and a paused game loop that does not run), quits, and returns exit code 0. The self-test uses a silent audio backend and does not write to your real settings file.
+- `python main.py --self-test` builds the scene without a window, runs short city layout checks (same seed and chunk give the same layout, lots stay inside the block and do not overlap, variety across 9 x 9 chunks), streaming checks (3x3 chunk grid, LOD counts, distance culling, border crossing, a 10.8 km leak check), traffic checks (36 junction paths join the lanes and stay inside the intersection, 12 cars spawn on right-hand lanes 55 to 130 m away and at least 16 m apart, all cars move at least 15 m in 3 simulated seconds without leaving the road or jumping, and a 400 m jump removes the old cars and spawns new ones near the player), driving checks (throttle, brake, handbrake, steering, reset, building collision, lamp collision), shell checks (all four screens and their transitions, window properties for the three display modes, the FPS cap clock mode, every setting changed through the real settings screen and saved to a temporary file, clamping of bad values, migration of old settings files, actual culling at 100 m and 300 m draw distance, audio gains and sound handles, mouse commands, and a paused game loop that does not run), and audio and HUD checks (engine idle and full pitch and level targets, pitch and gain rising with speed and throttle, the engine loop starting once and stopping cleanly, volume settings reaching the engine, the engine starting on Play and stopping on pause and Main Menu, the speed readout, the minimap player dot and heading, road grid lines near the car at two positions, traffic dots shown inside 130 m and hidden outside, and HUD hiding), quits, and returns exit code 0. The self-test uses a silent audio backend and does not write to your real settings file.
 - `python main.py --benchmark` opens the window, starts in the game (no menu), measures frame times for 10 seconds after a 1 second warm-up, saves `benchmark.json` in the user settings folder, prints the result, and quits. Add a number to change the time, for example `--benchmark 30`. Use `--benchmark-out FILE` to save to another file. The result also includes `display_mode`, `draw_distance`, `buildings_loaded`, `traffic_cars`, and `traffic_update_max_ms`.
 
 ### Windows executable
 
-Each version has a single-file Windows executable, `GTA6LowEnd.exe`, on the GitHub Releases page. The current version is v0.8.0 (Stage 8). The executable is built on a Windows runner by `.github/workflows/release.yml`.
+Each version has a single-file Windows executable, `GTA6LowEnd.exe`, on the GitHub Releases page. The current version is v0.9.0 (Stage 9). The executable is built on a Windows runner by `.github/workflows/release.yml`.
 
 To measure frame time on the target laptop, run `GTA6LowEnd.exe --benchmark` and read `benchmark.json` in `%USERPROFILE%\.gta6lowend\`.
 

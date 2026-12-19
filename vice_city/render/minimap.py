@@ -1,0 +1,163 @@
+"""Small north-up minimap: roads near the car, a centre dot, and traffic dots.
+
+The map is built once from DirectFrames and updated in place, so no nodes are
+added or removed while driving. World x maps to screen x and world y maps to
+screen up. The player dot stays at the centre, and a short nose shows the car
+heading.
+"""
+
+from __future__ import annotations
+
+import math
+
+from direct.gui.DirectGui import DirectFrame
+from direct.gui.OnscreenText import OnscreenText
+from panda3d.core import TextNode
+
+from ..traffic.road_graph import ROAD_HALF_WIDTH, ROAD_SPACING
+
+MAP_HALF = 0.19  # half size of the map square in aspect2d units
+MAP_RANGE = 130.0  # metres from the centre to each edge
+MAP_SCALE = MAP_HALF / MAP_RANGE
+ROAD_LINES = 3  # road lines per axis cover the visible range
+ROAD_WIDTH = max(0.018, 2.0 * ROAD_HALF_WIDTH * MAP_SCALE)
+PLAYER_DOT = 0.018
+PLAYER_NOSE = (0.008, 0.030)  # width, length
+TRAFFIC_DOT = 0.014
+MAX_TRAFFIC_DOTS = 12
+
+BACKGROUND_COLOR = (0.03, 0.04, 0.09, 0.72)
+BORDER_COLOR = (0.92, 0.40, 0.62, 0.90)
+ROAD_COLOR = (0.60, 0.64, 0.76, 0.80)
+PLAYER_COLOR = (1.0, 0.76, 0.88, 1.0)
+NOSE_COLOR = (1.0, 0.96, 0.98, 1.0)
+TRAFFIC_COLOR = (1.0, 0.86, 0.42, 0.95)
+NORTH_COLOR = (0.86, 0.90, 1.0, 0.90)
+
+
+def _frame(parent, frame_color, frame_size, pos=(0.0, 0.0)):
+    """Make one flat colored rectangle in the 2D map plane."""
+    return DirectFrame(
+        parent=parent,
+        frameColor=frame_color,
+        frameSize=frame_size,
+        pos=(pos[0], 0.02, pos[1]),
+        relief=None,
+    )
+
+
+class Minimap:
+    """Minimap panel in the bottom-right corner of the screen."""
+
+    def __init__(self, showbase, max_traffic_dots: int = MAX_TRAFFIC_DOTS) -> None:
+        self.root = DirectFrame(
+            parent=showbase.aspect2d,
+            frameColor=(0.0, 0.0, 0.0, 0.0),
+            frameSize=(0.0, 0.0, 0.0, 0.0),
+            pos=(0.78, 0.0, -0.78),
+            relief=None,
+        )
+        # Border is slightly larger than the background, so it shows as an edge.
+        edge = MAP_HALF + 0.008
+        _frame(self.root, BORDER_COLOR, (-edge, edge, -edge, edge))
+        _frame(self.root, BACKGROUND_COLOR, (-MAP_HALF, MAP_HALF, -MAP_HALF, MAP_HALF))
+
+        self.vertical_lines = [
+            _frame(
+                self.root,
+                ROAD_COLOR,
+                (-ROAD_WIDTH / 2.0, ROAD_WIDTH / 2.0, -MAP_HALF, MAP_HALF),
+            )
+            for _ in range(ROAD_LINES)
+        ]
+        self.horizontal_lines = [
+            _frame(
+                self.root,
+                ROAD_COLOR,
+                (-MAP_HALF, MAP_HALF, -ROAD_WIDTH / 2.0, ROAD_WIDTH / 2.0),
+            )
+            for _ in range(ROAD_LINES)
+        ]
+        self.traffic_dots = [
+            _frame(
+                self.root,
+                TRAFFIC_COLOR,
+                (-TRAFFIC_DOT, TRAFFIC_DOT, -TRAFFIC_DOT, TRAFFIC_DOT),
+            )
+            for _ in range(max_traffic_dots)
+        ]
+        for dot in self.traffic_dots:
+            dot.hide()
+
+        # Player marker: a square dot with a short nose, turned to the heading.
+        self.player_marker = DirectFrame(
+            parent=self.root,
+            frameColor=(0.0, 0.0, 0.0, 0.0),
+            frameSize=(0.0, 0.0, 0.0, 0.0),
+            pos=(0.0, 0.03, 0.0),
+            relief=None,
+        )
+        _frame(
+            self.player_marker,
+            NOSE_COLOR,
+            (-PLAYER_NOSE[0] / 2.0, PLAYER_NOSE[0] / 2.0, 0.012, 0.012 + PLAYER_NOSE[1]),
+        )
+        _frame(
+            self.player_marker,
+            PLAYER_COLOR,
+            (-PLAYER_DOT, PLAYER_DOT, -PLAYER_DOT, PLAYER_DOT),
+        )
+        OnscreenText(
+            text="N",
+            pos=(0.0, MAP_HALF - 0.048),
+            scale=0.038,
+            fg=NORTH_COLOR,
+            shadow=(0.0, 0.0, 0.0, 0.7),
+            align=TextNode.ACenter,
+            parent=self.root,
+        )
+
+    def set_visible(self, visible: bool) -> None:
+        if visible:
+            self.root.show()
+        else:
+            self.root.hide()
+
+    def update(self, position, heading_deg: float = 0.0, traffic_cars=()) -> None:
+        """Redraw the road grid, traffic dots, and player heading around `position`."""
+        px, py = float(position[0]), float(position[1])
+
+        for lines, car_coord, is_vertical in (
+            (self.vertical_lines, px, True),
+            (self.horizontal_lines, py, False),
+        ):
+            base = math.floor(car_coord / ROAD_SPACING) * ROAD_SPACING
+            for index, line in enumerate(lines):
+                road = base + (index - 1) * ROAD_SPACING
+                rel = (road - car_coord) * MAP_SCALE
+                visible = abs(rel) <= MAP_HALF - ROAD_WIDTH
+                if visible:
+                    if is_vertical:
+                        line.setPos(rel, 0.0, 0.0)
+                    else:
+                        line.setPos(0.0, 0.0, rel)
+                    line.show()
+                else:
+                    line.hide()
+
+        limit = MAP_HALF - TRAFFIC_DOT
+        cars = list(traffic_cars)
+        for index, dot in enumerate(self.traffic_dots):
+            if index >= len(cars):
+                dot.hide()
+                continue
+            car = cars[index]
+            dx = (float(car.x) - px) * MAP_SCALE
+            dy = (float(car.y) - py) * MAP_SCALE
+            if abs(dx) <= limit and abs(dy) <= limit:
+                dot.setPos(dx, 0.0, dy)
+                dot.show()
+            else:
+                dot.hide()
+
+        self.player_marker.setR(-float(heading_deg))

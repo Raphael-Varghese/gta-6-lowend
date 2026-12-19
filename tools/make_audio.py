@@ -1,10 +1,11 @@
-"""Generate the shell's small WAV audio files with no outside assets.
+"""Generate the game's small WAV audio files with no outside assets.
 
 Run: python tools/make_audio.py
 
 Files written under `assets/audio/`:
 - music_loop.wav: 8 second seamless pad loop, 22050 Hz mono 16-bit.
 - ui_click.wav: short click for menu buttons, 22050 Hz mono 16-bit.
+- engine_loop.wav: 2 second seamless engine loop, 22050 Hz mono 16-bit.
 """
 
 from __future__ import annotations
@@ -28,6 +29,9 @@ CHORDS = (
 CHORD_WEIGHTS = (0.36, 0.30, 0.24)
 
 CLICK_SECONDS = 0.075
+
+ENGINE_SECONDS = 2.0
+ENGINE_BASE_HZ = 75.0  # integer cycles in the loop, so the loop point is seamless
 
 
 def _write_wav(path: Path, samples: array) -> None:
@@ -78,13 +82,41 @@ def make_click() -> array:
     return samples
 
 
+def make_engine() -> array:
+    """Engine tone: 75 Hz base with harmonics and a half-speed pulse.
+
+    The pitch is changed at run time by the playback rate, so this loop is
+    recorded at the idle rate of 1.0. All tones are whole cycles per loop.
+    """
+    samples = array("h")
+    total = int(ENGINE_SECONDS * SAMPLE_RATE)
+    for i in range(total):
+        t = i / SAMPLE_RATE
+        phase = 2.0 * math.pi * ENGINE_BASE_HZ * t
+        value = (
+            0.50 * math.sin(phase)
+            + 0.28 * math.sin(2.0 * phase + 0.4)
+            + 0.16 * math.sin(3.0 * phase + 0.9)
+            + 0.09 * math.sin(4.0 * phase + 0.2)
+            + 0.05 * math.sin(5.0 * phase + 1.3)
+            + 0.25 * math.sin(0.5 * phase)
+        )
+        pulse = 0.75 + 0.25 * math.sin(0.5 * phase)
+        sample = int(8000.0 * pulse * value / 1.33)
+        samples.append(max(-32767, min(32767, sample)))
+    return samples
+
+
 def main() -> None:
     music_path = OUT_DIR / "music_loop.wav"
     click_path = OUT_DIR / "ui_click.wav"
+    engine_path = OUT_DIR / "engine_loop.wav"
     _write_wav(music_path, make_music())
     _write_wav(click_path, make_click())
+    _write_wav(engine_path, make_engine())
     print(f"Wrote {music_path} ({music_path.stat().st_size} bytes)")
     print(f"Wrote {click_path} ({click_path.stat().st_size} bytes)")
+    print(f"Wrote {engine_path} ({engine_path.stat().st_size} bytes)")
 
 
 if __name__ == "__main__":

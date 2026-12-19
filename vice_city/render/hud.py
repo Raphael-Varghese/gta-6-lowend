@@ -1,4 +1,4 @@
-"""2D overlay: stage line, controls help, FPS counter, chunk stats, traffic count, and speed."""
+"""2D overlay: stage line, controls help, FPS counter, chunk stats, traffic count, speed, and map."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from panda3d.core import TextNode
 
 from .. import APP_NAME, __stage__, __version__
 from ..vehicle.car import speed_kmh
+from .minimap import Minimap
 
 CONTROLS_LINE = (
     "W/S or Up/Down: throttle and brake/reverse    A/D or Left/Right: steer    "
@@ -77,6 +78,7 @@ class Hud:
             parent=showbase.a2dBottomLeft,
         )
         self._nodes.append(self.speed_text)
+        self.minimap = Minimap(showbase)
 
     def set_visible(self, visible: bool) -> None:
         """Show the HUD while driving and hide it behind the menu screens."""
@@ -85,6 +87,11 @@ class Hud:
                 node.show()
             else:
                 node.hide()
+        self.minimap.set_visible(visible)
+
+    def set_map(self, position, heading_deg: float = 0.0, traffic_cars=()) -> None:
+        """Update the minimap roads, traffic dots, and player heading."""
+        self.minimap.update(position, heading_deg, traffic_cars)
 
     def set_speed(self, speed_ms: float) -> None:
         """Show the absolute speed in km/h."""

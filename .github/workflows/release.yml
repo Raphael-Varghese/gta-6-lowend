@@ -75,22 +75,20 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Stage 8: Game Shell"
+          name: "v${{ steps.version.outputs.version }} - Stage 9: Audio and HUD"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Stage 8 (M7): game shell with a main menu, pause menu, and settings screen.
+            Stage 9 (M8): engine sound, one music track, speed HUD, and minimap dot.
 
-            - The game opens on a main menu with Play, Settings, and Quit. Esc pauses a drive and freezes the car, traffic, and world streaming. The pause menu has Resume, Settings, Main Menu, and Quit.
-            - The settings screen changes resolution (1024 x 576 to 1920 x 1200), display mode (Windowed, Borderless, Fullscreen), FPS cap (30, 60, 90, 120, 144, or Uncapped), draw distance (100 to 300 m), and master, music, and effects volume in 10% steps.
-            - Every change takes effect at once and is saved to `%USERPROFILE%\.gta6lowend\settings.json`. Bad values are clamped to safe limits. A settings file from v0.7.0 or earlier moves its old fullscreen flag to the new display mode field.
-            - Resolution and display mode change the window properties and center the windowed game. The FPS cap limits or uncaps the game clock. Draw distance sets streaming distance culling. Master volume multiplies the music and effects volumes.
-            - A short generated music loop and a menu click make the volume settings audible. No outside audio assets are used. Engine and traffic audio come in a later stage.
-            - Menus work with the mouse and the keyboard: Up/Down selects, Left/Right changes a setting, Enter or Space chooses, and Esc goes back. The HUD is hidden behind menus. The cursor is shown in menus and hidden while driving.
-            - Use `--self-test` to build the scene without a window and run headless checks. It now also checks the shell: state changes, window properties for all three display modes, FPS cap clock mode, all settings changed through the real settings screen and saved, bad-value clamping, old settings migration, actual draw-distance culling at 100 m and 300 m, audio gains and sound handles, mouse commands, and a paused game loop that does not run. Returns exit code 0 on success. The self-test uses a silent audio backend and a temporary settings file.
-            - Use `--benchmark` to start in the game directly and measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. The result also includes `display_mode` and `draw_distance`. `--version` prints the version.
+            - A generated engine loop plays while driving. Its pitch and volume follow speed and throttle: a low idle tone at rest, higher pitch with throttle or speed, and the highest pitch and level at full speed and full throttle. The engine is an effect, so the master and effects volume settings control it.
+            - The engine starts when a drive starts or resumes. It stops in pause, settings, and the main menu. The reset key snaps the engine back to idle.
+            - One looping music track keeps playing from the main menu through driving, pause, and settings, as in v0.8.0. The menu click is unchanged. All three sounds are made in code with sine waves; no outside audio assets are used.
+            - The HUD still shows the speed in km/h, the FPS counter, frame time, chunk counts, building count, and traffic count. A new north-up minimap in the bottom-right corner shows the roads within 130 m of the car, a player dot at the centre with a short nose for the heading, and up to 12 traffic cars as yellow dots. The minimap is hidden behind menus.
+            - Use `--self-test` to build the scene without a window and run headless checks. It now also checks the engine sound: idle and full targets, pitch and gain rising with speed and throttle, loop start and stop, volume settings reaching the engine, and the engine starting on Play and stopping on pause and Main Menu. It checks the minimap: player dot at the centre, heading rotation, road grid lines near the car at two positions, traffic dots shown inside 130 m and hidden outside, and HUD hiding. Returns exit code 0 on success. The self-test uses a silent audio backend and a temporary settings file.
+            - Use `--benchmark` to start in the game directly and measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. `--version` prints the version.
 
-            Pedestrians, traffic collision, and driving audio come in later stages.
+            Pedestrians, traffic collision, and traffic sounds come in later stages.
 
             The attached `GTA6LowEnd.exe` is a single-file Windows executable built with PyInstaller and Panda3D.
           files: dist/GTA6LowEnd.exe

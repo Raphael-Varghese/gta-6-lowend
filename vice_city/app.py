@@ -1,4 +1,4 @@
-"""Application shell for stage 8 (M7): menu, pause, settings, and the streamed city."""
+"""Application shell for stage 9 (M8): menus, driving audio, HUD map, and the streamed city."""
 
 from __future__ import annotations
 
@@ -14,12 +14,19 @@ from direct.showbase.ShowBase import ShowBase
 from panda3d.core import ClockObject, WindowProperties, loadPrcFileData
 
 from . import APP_NAME, __version__
+from .audio.engine import (
+    ENGINE_IDLE_LEVEL,
+    ENGINE_IDLE_RATE,
+    ENGINE_MAX_RATE,
+    engine_target,
+)
 from .audio.manager import AudioManager
 from .camera import FollowCamera
 from .input import KeyboardInput
 from .paths import asset_path
 from .render.fps import FpsCounter, add_fps_task
 from .render.hud import Hud
+from .render.minimap import MAP_RANGE, MAP_SCALE
 from .render.scene import build_test_scene
 from .settings import (
     DISPLAY_BORDERLESS,
@@ -262,6 +269,7 @@ class GameApp(ShowBase):
     def _show_shell_screen(self, state: str) -> None:
         self._accumulator = 0.0
         self.input.clear()
+        self.audio.stop_engine()
         self.hud.set_visible(False)
         self.menus.show(state)
         self._set_cursor_hidden(False)
@@ -272,6 +280,7 @@ class GameApp(ShowBase):
         self.menus.hide_all()
         self.hud.set_visible(True)
         self._set_cursor_hidden(True)
+        self.audio.start_engine()
 
     def _on_play(self) -> None:
         if self.shell.start_game():
@@ -319,17 +328,27 @@ class GameApp(ShowBase):
 
         self.follow_camera.update(dt)
         state = self.car.get_state()
-        self.hud.set_speed(state.speed_ms)
         stats = self.streaming.update(state.position)
         self.traffic.update(dt, state.position, self.streaming.loaded_coords())
+        self._update_feedback(dt, inputs, state, stats)
+        return task.cont
+
+    def _update_feedback(self, dt, inputs, state, stats) -> None:
+        """Update the speed readout, engine sound, and minimap for this frame."""
+        self.hud.set_speed(state.speed_ms)
+        self.audio.update_engine(
+            state.speed_ms, inputs.throttle, dt, self.car.tuning.max_speed_ms
+        )
+        heading = math.degrees(math.atan2(-state.forward.x, state.forward.y))
+        self.hud.set_map(state.position, heading, self.traffic.cars)
         self.hud.set_world_stats(stats)
         self.hud.set_traffic_count(self.traffic.stats.cars)
-        return task.cont
 
     def _reset_car(self) -> None:
         self.car.reset()
         self._accumulator = 0.0
         self.follow_camera.snap()
+        self.audio.update_engine(0.0, 0.0, 0.0, self.car.tuning.max_speed_ms)
         position = self.car.get_state().position
         self.streaming.preload(position)
         self.traffic.preload(position, self.streaming.loaded_coords())
@@ -344,6 +363,7 @@ class GameApp(ShowBase):
         self._run_traffic_self_test()
         self._run_physics_self_test()
         self._run_shell_self_test()
+        self._run_audio_hud_self_test()
 
     def _run_procedural_self_test(self) -> None:
         """Check the seeded city generator: determinism, bounds, gaps, variety."""
@@ -916,11 +936,11 @@ class GameApp(ShowBase):
             raise RuntimeError("A real ClockObject stayed limited at 0 FPS cap")
 
         # 3) Audio gains use master x music and master x effects on real sound handles.
-        for filename in ("music_loop.wav", "ui_click.wav"):
+        for filename in ("music_loop.wav", "ui_click.wav", "engine_loop.wav"):
             if not asset_path("audio", filename).is_file():
                 raise RuntimeError(f"Missing shell audio file: {filename}")
-        if self.audio.loaded != 2:
-            raise RuntimeError(f"Shell audio files did not load: {self.audio.loaded} of 2")
+        if self.audio.loaded != 3:
+            raise RuntimeError(f"Audio files did not load: {self.audio.loaded} of 3")
 
         class FakeSound:
             def __init__(self, path):
@@ -929,9 +949,13 @@ class GameApp(ShowBase):
                 self.loop = False
                 self.plays = 0
                 self.stops = 0
+                self.rate = 1.0
 
             def setVolume(self, value):
                 self.volume = value
+
+            def setPlayRate(self, value):
+                self.rate = value
 
             def setLoop(self, value):
                 self.loop = bool(value)
@@ -953,10 +977,14 @@ class GameApp(ShowBase):
 
         fake_loader = FakeLoader()
         fake_audio = AudioManager(fake_loader, master_volume=1.0, music_volume=0.5, effects_volume=0.4)
-        if fake_audio.loaded != 2:
-            raise RuntimeError("Audio manager did not load the music and click sounds")
-        fake_music, fake_click = fake_loader.sounds
-        if not fake_music.path.endswith("music_loop.wav") or not fake_click.path.endswith("ui_click.wav"):
+        if fake_audio.loaded != 3:
+            raise RuntimeError("Audio manager did not load the music, click, and engine sounds")
+        fake_music, fake_click, fake_engine = fake_loader.sounds
+        if (
+            not fake_music.path.endswith("music_loop.wav")
+            or not fake_click.path.endswith("ui_click.wav")
+            or not fake_engine.path.endswith("engine_loop.wav")
+        ):
             raise RuntimeError("Audio manager loaded the wrong sound files")
         if abs(fake_music.volume - 0.5) > 1e-9 or abs(fake_click.volume - 0.4) > 1e-9:
             raise RuntimeError("Initial music and effects gains are wrong")
@@ -1288,6 +1316,236 @@ class GameApp(ShowBase):
             "settings_rows_checked": 7,
             "shell_states_checked": 4,
             "audio_sounds_loaded": self.audio.loaded,
+        }
+
+    def _run_audio_hud_self_test(self) -> None:
+        """Check engine pitch and gain, speed readout, minimap dots, and engine on pause."""
+        # 1) Engine targets: idle and full values, and the rise with speed or throttle.
+        idle_rate, idle_level = engine_target(0.0, 0.0)
+        full_rate, full_level = engine_target(1.0, 1.0)
+        if abs(idle_rate - ENGINE_IDLE_RATE) > 1e-9 or abs(idle_level - ENGINE_IDLE_LEVEL) > 1e-9:
+            raise RuntimeError(f"Engine idle target is wrong: {idle_rate}, {idle_level}")
+        if abs(full_rate - ENGINE_MAX_RATE) > 1e-9 or abs(full_level - 1.0) > 1e-9:
+            raise RuntimeError(f"Engine full target is wrong: {full_rate}, {full_level}")
+        rev_rate, rev_level = engine_target(0.0, 1.0)
+        speed_rate, speed_level = engine_target(1.0, 0.0)
+        if not (idle_rate < rev_rate < full_rate and idle_rate < speed_rate < full_rate):
+            raise RuntimeError("Engine pitch does not rise with throttle and speed")
+        if not (idle_level < rev_level <= full_level and idle_level < speed_level <= full_level):
+            raise RuntimeError("Engine volume does not rise with throttle and speed")
+
+        # 2) Engine handle with fake sounds: loop once, play rate, gain, volume settings.
+        class FakeEngineSound:
+            def __init__(self, path):
+                self.path = path
+                self.volume = 1.0
+                self.rate = 1.0
+                self.loop = False
+                self.plays = 0
+                self.stops = 0
+
+            def setVolume(self, value):
+                self.volume = value
+
+            def setPlayRate(self, value):
+                self.rate = value
+
+            def setLoop(self, value):
+                self.loop = bool(value)
+
+            def play(self):
+                self.plays += 1
+
+            def stop(self):
+                self.stops += 1
+
+        class FakeLoader:
+            def __init__(self):
+                self.sounds = []
+
+            def loadSfx(self, path):
+                sound = FakeEngineSound(path)
+                self.sounds.append(sound)
+                return sound
+
+        loader = FakeLoader()
+        manager = AudioManager(
+            loader, master_volume=1.0, music_volume=0.7, effects_volume=0.8
+        )
+        if manager.loaded != 3 or not manager.engine.loaded:
+            raise RuntimeError(f"Engine sound did not load: {manager.loaded} sounds")
+        fake_engine = loader.sounds[2]
+        if not fake_engine.path.endswith("engine_loop.wav"):
+            raise RuntimeError("Audio manager loaded the wrong engine file")
+        if fake_engine.plays != 0:
+            raise RuntimeError("Engine sound started before the drive")
+        manager.start_engine()
+        manager.start_engine()
+        if fake_engine.plays != 1 or not fake_engine.loop:
+            raise RuntimeError("Engine did not start once as a loop")
+        if (
+            abs(fake_engine.rate - ENGINE_IDLE_RATE) > 1e-6
+            or abs(fake_engine.volume - round(0.8 * ENGINE_IDLE_LEVEL, 4)) > 1e-6
+        ):
+            raise RuntimeError(
+                f"Engine idle rate or volume is wrong: {fake_engine.rate}, {fake_engine.volume}"
+            )
+        max_speed = self.car.tuning.max_speed_ms
+        before_rate = fake_engine.rate
+        before_volume = fake_engine.volume
+        for _ in range(120):
+            manager.update_engine(max_speed * 0.5, 1.0, 1.0 / 60.0, max_speed)
+        target_rate, target_level = engine_target(0.5, 1.0)
+        if abs(fake_engine.rate - target_rate) > 0.01:
+            raise RuntimeError(
+                f"Engine rate did not follow half speed and full throttle: {fake_engine.rate} vs {target_rate}"
+            )
+        if abs(fake_engine.volume - round(0.8 * target_level, 4)) > 1e-3:
+            raise RuntimeError(f"Engine volume did not follow the load: {fake_engine.volume}")
+        if not (fake_engine.rate > before_rate and fake_engine.volume > before_volume):
+            raise RuntimeError("Engine pitch and volume did not rise while driving")
+        manager.apply_volumes(0.5, 0.7, 0.8)
+        expected = round(0.4 * manager.engine.level, 4)
+        if abs(fake_engine.volume - expected) > 1e-6:
+            raise RuntimeError("Effects volume setting did not reach the engine")
+        manager.apply_volumes(0.0, 1.0, 1.0)
+        if fake_engine.volume != 0.0:
+            raise RuntimeError("Master volume 0 did not mute the engine")
+        manager.apply_volumes(1.0, 0.7, 0.8)
+        manager.update_engine(0.0, 0.0, 10.0, max_speed)
+        if (
+            abs(fake_engine.rate - ENGINE_IDLE_RATE) > 0.01
+            or abs(fake_engine.volume - round(0.8 * ENGINE_IDLE_LEVEL, 4)) > 1e-3
+        ):
+            raise RuntimeError("Engine did not fall back to idle at rest")
+        manager.stop_engine()
+        manager.stop_engine()
+        if fake_engine.stops != 1 or manager.engine.playing:
+            raise RuntimeError("Engine did not stop cleanly")
+        manager.start_engine()
+        manager.shutdown()
+        if fake_engine.stops != 2:
+            raise RuntimeError("Audio shutdown did not stop the engine")
+
+        # The real (silent backend) engine handle also accepts play rate changes.
+        if self.audio.loaded != 3 or not self.audio.engine.loaded:
+            raise RuntimeError(
+                f"Engine audio file did not load in the game: {self.audio.loaded} sounds"
+            )
+        self.audio.start_engine()
+        self.audio.update_engine(max_speed * 0.5, 1.0, 0.1, max_speed)
+        self.audio.stop_engine()
+
+        # 3) Speed readout and minimap: player dot, road grid, heading, traffic dots.
+        hud = self.hud
+        hud.set_visible(True)
+        minimap = hud.minimap
+        if minimap.root.isHidden():
+            raise RuntimeError("The minimap is hidden while the HUD is shown")
+        hud.set_speed(10.0)
+        if hud.speed_text.getText() != "36 km/h":
+            raise RuntimeError(f"Speed readout is wrong: {hud.speed_text.getText()!r}")
+        hud.set_map((0.0, 0.0, 0.82), 0.0, [])
+        if abs(minimap.player_marker.getX()) > 1e-9 or abs(minimap.player_marker.getZ()) > 1e-9:
+            raise RuntimeError("The player map dot is not at the map centre")
+        if abs(minimap.player_marker.getR()) > 1e-6:
+            raise RuntimeError("The player map dot turned when the car heading was 0")
+        expected_roads = sorted(round(k * 100.0 * MAP_SCALE, 4) for k in (-1, 0, 1))
+        for lines, axis in ((minimap.vertical_lines, "x"), (minimap.horizontal_lines, "z")):
+            shown = sorted(
+                round(line.getX() if axis == "x" else line.getZ(), 4)
+                for line in lines
+                if not line.isHidden()
+            )
+            if shown != expected_roads:
+                raise RuntimeError(f"Minimap road lines at the origin are wrong: {shown}")
+        if minimap.traffic_dots[0].isHidden() is False:
+            raise RuntimeError("A traffic dot shows with no traffic cars")
+
+        hud.set_map((53.0, -27.0, 0.82), 90.0, [])
+        if abs(minimap.player_marker.getR() + 90.0) > 1e-6:
+            raise RuntimeError("The player map dot did not turn to heading 90")
+        shown_vertical = sorted(
+            round(line.getX(), 4) for line in minimap.vertical_lines if not line.isHidden()
+        )
+        expected_vertical = sorted(round(k * MAP_SCALE, 4) for k in (-53.0, 47.0))
+        if shown_vertical != expected_vertical:
+            raise RuntimeError(f"Minimap vertical roads moved wrongly: {shown_vertical}")
+        shown_horizontal = sorted(
+            round(line.getZ(), 4) for line in minimap.horizontal_lines if not line.isHidden()
+        )
+        expected_horizontal = sorted(round(k * MAP_SCALE, 4) for k in (-73.0, 27.0))
+        if shown_horizontal != expected_horizontal:
+            raise RuntimeError(f"Minimap horizontal roads moved wrongly: {shown_horizontal}")
+
+        class DotCar:
+            def __init__(self, x, y):
+                self.x = x
+                self.y = y
+
+        hud.set_map(
+            (53.0, -27.0, 0.82),
+            0.0,
+            [DotCar(103.0, -27.0), DotCar(300.0, -27.0), DotCar(53.0, -67.0)]
+            + [DotCar(53.0, -27.0)] * 20,
+        )
+        dots = minimap.traffic_dots
+        if len(dots) != 12:
+            raise RuntimeError(f"Minimap traffic dot count is wrong: {len(dots)}")
+        if dots[0].isHidden() or abs(dots[0].getX() - 50.0 * MAP_SCALE) > 1e-6:
+            raise RuntimeError("A traffic dot near the car is missing or misplaced")
+        if not dots[1].isHidden():
+            raise RuntimeError("A traffic dot far from the car is still shown")
+        if dots[2].isHidden() or abs(dots[2].getZ() + 40.0 * MAP_SCALE) > 1e-6:
+            raise RuntimeError("A traffic dot south of the car is missing or misplaced")
+        hud.set_map((53.0, -27.0, 0.82), 0.0, [DotCar(53.0, -27.0)])
+        if not dots[1].isHidden():
+            raise RuntimeError("An unused traffic dot stayed on the map")
+
+        # 4) Play/pause flow: the engine and HUD follow the shell state.
+        self.shell = Shell(MENU)
+        self.menus.show(MENU)
+        self.input.clear()
+        self.audio.stop_engine()
+        self.menus.main_screen.rows[0].button["command"]()  # Play
+        if self.shell.state != PLAYING or self.menus.visible is not None:
+            raise RuntimeError("Play did not start the drive for the audio check")
+        if not self.audio.engine.playing:
+            raise RuntimeError("The engine did not start when the drive started")
+        if minimap.root.isHidden():
+            raise RuntimeError("The minimap stayed hidden after Play")
+        idle_volume = self.audio.engine.level
+        before_rate = self.audio.engine.rate
+        self._update_feedback(
+            0.1, CarInputs(throttle=1.0), self.car.get_state(), self.streaming.stats
+        )
+        if not self.audio.engine.rate > before_rate:
+            raise RuntimeError("The engine pitch did not rise with throttle in the game loop")
+        if not self.audio.engine.level > idle_volume:
+            raise RuntimeError("The engine volume did not rise with throttle in the game loop")
+        self._on_escape()
+        if self.shell.state != PAUSED or self.audio.engine.playing:
+            raise RuntimeError("The engine kept playing while paused")
+        if not minimap.root.isHidden():
+            raise RuntimeError("The minimap stayed visible while paused")
+        self._on_escape()
+        if self.shell.state != PLAYING or not self.audio.engine.playing:
+            raise RuntimeError("The engine did not resume with the game")
+        self._on_escape()
+        self.menus.pause_screen.rows[2].button["command"]()  # Main Menu
+        if self.shell.state != MENU or self.audio.engine.playing:
+            raise RuntimeError("The engine kept playing in the main menu")
+        self.menus.hide_all()
+        self.hud.set_visible(True)
+        self.input.clear()
+
+        self._audio_hud_test_info = {
+            "engine_rate_idle": round(ENGINE_IDLE_RATE, 3),
+            "engine_rate_full": round(ENGINE_MAX_RATE, 3),
+            "engine_sounds_loaded": self.audio.loaded,
+            "map_range_m": MAP_RANGE,
+            "road_lines": len(minimap.vertical_lines) + len(minimap.horizontal_lines),
+            "traffic_dots": len(dots),
         }
 
     def start_benchmark(self, seconds: float, out_path: Path | None = None) -> None:
