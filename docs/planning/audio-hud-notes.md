@@ -46,7 +46,14 @@ Stage 9 (M8) adds the driving engine sound and the minimap to the game shell, ci
 
 ## Windows build check (GitHub Actions, v0.9.0)
 
-Filled in after the workflow run.
+| Check | Result |
+| --- | --- |
+| Python self-test on Windows (`python main.py --self-test`) | passed (8 s step time) |
+| EXE build | passed (51 s step time) |
+| EXE self-test smoke test (`GTA6LowEnd.exe --self-test`) | passed (11 s step time) |
+| Release | v0.9.0 published with `GTA6LowEnd.exe` (63,958,254 bytes); range GET returned HTTP 206 |
+
+GitHub Actions run 50419384250 for commit `160953e` completed with success in 1 m 57 s (job total 117 s).
 
 ## Not checked
 
