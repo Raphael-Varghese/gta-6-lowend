@@ -53,7 +53,14 @@ Version 1.0.0 is the largest build: it keeps everything from versions 0.1.0 to 0
 
 ## Windows build check (GitHub Actions, v1.0.0)
 
-Filled in after the workflow run.
+| Check | Result |
+| --- | --- |
+| Python self-test on Windows (`python main.py --self-test`) | passed (8 s step time) |
+| EXE build | passed (43 s step time) |
+| EXE self-test smoke test (`GTA6LowEnd.exe --self-test`) | passed (10 s step time) |
+| Release | v1.0.0 published with `GTA6LowEnd.exe` (64,319,558 bytes); range GET returned HTTP 206 |
+
+GitHub Actions run 50422724355 for commit `765dd4d` completed with success (job total 107 s).
 
 ## Not checked
 
