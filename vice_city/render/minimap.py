@@ -1,4 +1,4 @@
-"""Small north-up minimap: roads near the car, a centre dot, and traffic dots.
+"""Small north-up minimap: roads near the car, a centre dot, traffic dots, and people.
 
 The map is built once from DirectFrames and updated in place, so no nodes are
 added or removed while driving. World x maps to screen x and world y maps to
@@ -25,6 +25,8 @@ PLAYER_DOT = 0.018
 PLAYER_NOSE = (0.008, 0.030)  # width, length
 TRAFFIC_DOT = 0.014
 MAX_TRAFFIC_DOTS = 12
+PEDESTRIAN_DOT = 0.010
+MAX_PEDESTRIAN_DOTS = 16
 
 BACKGROUND_COLOR = (0.03, 0.04, 0.09, 0.72)
 BORDER_COLOR = (0.92, 0.40, 0.62, 0.90)
@@ -32,6 +34,7 @@ ROAD_COLOR = (0.60, 0.64, 0.76, 0.80)
 PLAYER_COLOR = (1.0, 0.76, 0.88, 1.0)
 NOSE_COLOR = (1.0, 0.96, 0.98, 1.0)
 TRAFFIC_COLOR = (1.0, 0.86, 0.42, 0.95)
+PEDESTRIAN_COLOR = (0.45, 0.95, 0.95, 0.95)
 NORTH_COLOR = (0.86, 0.90, 1.0, 0.90)
 
 
@@ -49,7 +52,12 @@ def _frame(parent, frame_color, frame_size, pos=(0.0, 0.0)):
 class Minimap:
     """Minimap panel in the bottom-right corner of the screen."""
 
-    def __init__(self, showbase, max_traffic_dots: int = MAX_TRAFFIC_DOTS) -> None:
+    def __init__(
+        self,
+        showbase,
+        max_traffic_dots: int = MAX_TRAFFIC_DOTS,
+        max_pedestrian_dots: int = MAX_PEDESTRIAN_DOTS,
+    ) -> None:
         self.root = DirectFrame(
             parent=showbase.aspect2d,
             frameColor=(0.0, 0.0, 0.0, 0.0),
@@ -88,6 +96,16 @@ class Minimap:
         ]
         for dot in self.traffic_dots:
             dot.hide()
+        self.pedestrian_dots = [
+            _frame(
+                self.root,
+                PEDESTRIAN_COLOR,
+                (-PEDESTRIAN_DOT, PEDESTRIAN_DOT, -PEDESTRIAN_DOT, PEDESTRIAN_DOT),
+            )
+            for _ in range(max_pedestrian_dots)
+        ]
+        for dot in self.pedestrian_dots:
+            dot.hide()
 
         # Player marker: a square dot with a short nose, turned to the heading.
         self.player_marker = DirectFrame(
@@ -123,8 +141,31 @@ class Minimap:
         else:
             self.root.hide()
 
-    def update(self, position, heading_deg: float = 0.0, traffic_cars=()) -> None:
-        """Redraw the road grid, traffic dots, and player heading around `position`."""
+    def _place_dots(self, dots, items, px: float, py: float, half_size: float) -> None:
+        """Put each item on the map inside its square, or hide unused dots."""
+        limit = MAP_HALF - half_size
+        entries = list(items)
+        for index, dot in enumerate(dots):
+            if index >= len(entries):
+                dot.hide()
+                continue
+            item = entries[index]
+            dx = (float(item.x) - px) * MAP_SCALE
+            dy = (float(item.y) - py) * MAP_SCALE
+            if abs(dx) <= limit and abs(dy) <= limit:
+                dot.setPos(dx, 0.0, dy)
+                dot.show()
+            else:
+                dot.hide()
+
+    def update(
+        self,
+        position,
+        heading_deg: float = 0.0,
+        traffic_cars=(),
+        pedestrians=(),
+    ) -> None:
+        """Redraw the road grid, traffic and pedestrian dots, and player heading."""
         px, py = float(position[0]), float(position[1])
 
         for lines, car_coord, is_vertical in (
@@ -145,19 +186,7 @@ class Minimap:
                 else:
                     line.hide()
 
-        limit = MAP_HALF - TRAFFIC_DOT
-        cars = list(traffic_cars)
-        for index, dot in enumerate(self.traffic_dots):
-            if index >= len(cars):
-                dot.hide()
-                continue
-            car = cars[index]
-            dx = (float(car.x) - px) * MAP_SCALE
-            dy = (float(car.y) - py) * MAP_SCALE
-            if abs(dx) <= limit and abs(dy) <= limit:
-                dot.setPos(dx, 0.0, dy)
-                dot.show()
-            else:
-                dot.hide()
+        self._place_dots(self.traffic_dots, traffic_cars, px, py, TRAFFIC_DOT)
+        self._place_dots(self.pedestrian_dots, pedestrians, px, py, PEDESTRIAN_DOT)
 
         self.player_marker.setR(-float(heading_deg))

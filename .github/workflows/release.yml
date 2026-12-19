@@ -75,20 +75,21 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Stage 9: Audio and HUD"
+          name: "v${{ steps.version.outputs.version }} - Stage 10: Pedestrians and City AI"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Stage 9 (M8): engine sound, one music track, speed HUD, and minimap dot.
+            Stage 10: pedestrians and city AI on the city sidewalks.
 
-            - A generated engine loop plays while driving. Its pitch and volume follow speed and throttle: a low idle tone at rest, higher pitch with throttle or speed, and the highest pitch and level at full speed and full throttle. The engine is an effect, so the master and effects volume settings control it.
-            - The engine starts when a drive starts or resumes. It stops in pause, settings, and the main menu. The reset key snaps the engine back to idle.
-            - One looping music track keeps playing from the main menu through driving, pause, and settings, as in v0.8.0. The menu click is unchanged. All three sounds are made in code with sine waves; no outside audio assets are used.
-            - The HUD still shows the speed in km/h, the FPS counter, frame time, chunk counts, building count, and traffic count. A new north-up minimap in the bottom-right corner shows the roads within 130 m of the car, a player dot at the centre with a short nose for the heading, and up to 12 traffic cars as yellow dots. The minimap is hidden behind menus.
-            - Use `--self-test` to build the scene without a window and run headless checks. It now also checks the engine sound: idle and full targets, pitch and gain rising with speed and throttle, loop start and stop, volume settings reaching the engine, and the engine starting on Play and stopping on pause and Main Menu. It checks the minimap: player dot at the centre, heading rotation, road grid lines near the car at two positions, traffic dots shown inside 130 m and hidden outside, and HUD hiding. Returns exit code 0 on success. The self-test uses a silent audio backend and a temporary settings file.
-            - Use `--benchmark` to start in the game directly and measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. `--version` prints the version.
+            - Up to 16 low-poly people walk around the sidewalk loops of city blocks near the car. Each person is one mesh of 7 colored boxes (84 triangles) and walks one way around its block at 0.9 to 1.5 m/s. The heading blends through corners.
+            - People pause now and then for 1 to 3 seconds. When the player car is close (within 12 m) and moving (over 2 m/s), a person hurries at 1.6 times its walk speed, and a pause ends at once. A stopped or slow car does not cause hurry.
+            - People spawn on sidewalks of loaded chunks at 25 to 110 m from the player, at least 1.6 m apart. A person is removed when it is more than 150 m from the player or its chunk is unloaded. The reset key puts people back around the spawn point. People pause with the game in pause and return with it on resume.
+            - The HUD now shows a pedestrian count under the traffic count. The minimap also shows up to 16 pedestrians as small cyan dots next to the traffic dots.
+            - People have no physics body. The player car drives through them for now. Pedestrian collision and sounds come in later stages.
+            - Use `--self-test` to build the scene without a window and run headless checks. It now also checks pedestrians: sidewalk loop geometry at three blocks, 200 samples per block and direction, spawning, mesh size, walking for 3 simulated seconds, pausing, the hurry reaction, and a 400 m jump that removes old people and refills the ring. Returns exit code 0 on success. The self-test uses a silent audio backend and a temporary settings file.
+            - Use `--benchmark` to start in the game directly, measure frame times for 10 seconds, save `benchmark.json` in the user settings folder, and quit. The result now also includes `pedestrians` and `pedestrians_update_max_ms`. `--version` prints the version.
 
-            Pedestrians, traffic collision, and traffic sounds come in later stages.
+            Pedestrian collision, traffic collision, and traffic or pedestrian sounds come in later stages.
 
             The attached `GTA6LowEnd.exe` is a single-file Windows executable built with PyInstaller and Panda3D.
           files: dist/GTA6LowEnd.exe

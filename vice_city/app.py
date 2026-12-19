@@ -24,10 +24,30 @@ from .audio.manager import AudioManager
 from .camera import FollowCamera
 from .input import KeyboardInput
 from .paths import asset_path
+from .pedestrians.sidewalk import (
+    LOOP_LENGTH,
+    PATH_INSET,
+    SIDE_LENGTH,
+    SIDEWALK_HEIGHT,
+    on_sidewalk,
+    sidewalk_pose,
+)
+from .pedestrians.system import (
+    MAX_PEDESTRIANS,
+    PEDESTRIAN_DESPAWN_DISTANCE,
+    PEDESTRIAN_MAX_SPEED,
+    PEDESTRIAN_MIN_SPACING,
+    PEDESTRIAN_MIN_SPEED,
+    PEDESTRIAN_SPAWN_MAX_DISTANCE,
+    PEDESTRIAN_SPAWN_MIN_DISTANCE,
+    PEDESTRIAN_TRIANGLES,
+    PedestrianSystem,
+)
+from .pedestrians.walker import HURRY_FACTOR, PAUSE, WALK
 from .render.fps import FpsCounter, add_fps_task
 from .render.hud import Hud
 from .render.minimap import MAP_RANGE, MAP_SCALE
-from .render.scene import build_test_scene
+from .render.scene import build_test_scene, count_triangles
 from .settings import (
     DISPLAY_BORDERLESS,
     DISPLAY_FULLSCREEN,
@@ -110,6 +130,8 @@ class GameApp(ShowBase):
         self.streaming.preload(self.car.get_state().position)
         self.traffic = TrafficSystem(self.render)
         self.traffic.preload(self.car.get_state().position, self.streaming.loaded_coords())
+        self.pedestrians = PedestrianSystem(self.render)
+        self.pedestrians.preload(self.car.get_state().position, self.streaming.loaded_coords())
         self.audio = AudioManager(
             self.loader,
             master_volume=self.settings.master_volume,
@@ -144,6 +166,7 @@ class GameApp(ShowBase):
         self._apply_audio_volumes()
         self.hud.set_world_stats(self.streaming.stats)
         self.hud.set_traffic_count(self.traffic.stats.cars)
+        self.hud.set_pedestrian_count(len(self.pedestrians.pedestrians))
         self._fps = FpsCounter(self.hud.fps_text)
         self._fps_task = add_fps_task(self.taskMgr, self._fps)
         self.follow_camera = FollowCamera(self.cam, self.car.chassis)
@@ -166,6 +189,9 @@ class GameApp(ShowBase):
         traffic = getattr(self, "traffic", None)
         if traffic is not None:
             traffic.shutdown()
+        pedestrians = getattr(self, "pedestrians", None)
+        if pedestrians is not None:
+            pedestrians.shutdown()
         streaming = getattr(self, "streaming", None)
         if streaming is not None:
             streaming.shutdown()
@@ -330,6 +356,9 @@ class GameApp(ShowBase):
         state = self.car.get_state()
         stats = self.streaming.update(state.position)
         self.traffic.update(dt, state.position, self.streaming.loaded_coords())
+        self.pedestrians.update(
+            dt, state.position, self.streaming.loaded_coords(), car_speed=state.speed_ms
+        )
         self._update_feedback(dt, inputs, state, stats)
         return task.cont
 
@@ -340,9 +369,12 @@ class GameApp(ShowBase):
             state.speed_ms, inputs.throttle, dt, self.car.tuning.max_speed_ms
         )
         heading = math.degrees(math.atan2(-state.forward.x, state.forward.y))
-        self.hud.set_map(state.position, heading, self.traffic.cars)
+        self.hud.set_map(
+            state.position, heading, self.traffic.cars, self.pedestrians.pedestrians
+        )
         self.hud.set_world_stats(stats)
         self.hud.set_traffic_count(self.traffic.stats.cars)
+        self.hud.set_pedestrian_count(len(self.pedestrians.pedestrians))
 
     def _reset_car(self) -> None:
         self.car.reset()
@@ -352,15 +384,17 @@ class GameApp(ShowBase):
         position = self.car.get_state().position
         self.streaming.preload(position)
         self.traffic.preload(position, self.streaming.loaded_coords())
+        self.pedestrians.preload(position, self.streaming.loaded_coords())
 
     # -- checks and benchmark ---------------------------------------------
 
     def _run_self_test(self) -> None:
-        """Headless checks for the city, streaming, traffic, driving, then the game shell."""
+        """Headless checks for the city, streaming, traffic, people, driving, and the shell."""
         self._run_procedural_self_test()
         self._run_streaming_self_test()
         self._run_long_drive_self_test()
         self._run_traffic_self_test()
+        self._run_pedestrian_self_test()
         self._run_physics_self_test()
         self._run_shell_self_test()
         self._run_audio_hud_self_test()
@@ -746,6 +780,260 @@ class GameApp(ShowBase):
             "max_step_m": round(max_step, 3),
             "cars_after_jump": len(traffic.cars),
             "max_update_ms": round(traffic.max_update_ms, 3),
+        }
+
+    def _run_pedestrian_self_test(self) -> None:
+        """Check sidewalk loops, spawning, walking, pausing, hurrying, and removal."""
+        # 1) Sidewalk loops: length, corners, headings, and staying on the sidewalk.
+        expected_loop = 4.0 * (CHUNK_SIZE - 2.0 * PATH_INSET)
+        if abs(LOOP_LENGTH - expected_loop) > 1e-9 or abs(LOOP_LENGTH - 338.0) > 1e-9:
+            raise RuntimeError(f"Sidewalk loop length is wrong: {LOOP_LENGTH}")
+        for block in ((0, 0), (3, -2), (-4, 5)):
+            ox, oy = block[0] * CHUNK_SIZE, block[1] * CHUNK_SIZE
+            x, y, heading = sidewalk_pose(block, 0.0, 1)
+            # The south-west corner blends the heading by 45 degrees; the first
+            # straight stretch runs north with heading 0.
+            if (
+                abs(x - (ox + PATH_INSET)) > 1e-6
+                or abs(y - (oy + PATH_INSET)) > 1e-6
+                or abs(abs(heading) - 45.0) > 1e-6
+            ):
+                raise RuntimeError(
+                    f"Wrong sidewalk start at block {block}: {x}, {y}, {heading}"
+                )
+            x, y, heading = sidewalk_pose(block, 10.0, 1)
+            if (
+                abs(x - (ox + PATH_INSET)) > 1e-6
+                or abs(y - (oy + PATH_INSET + 10.0)) > 1e-6
+                or abs(heading) > 1e-6
+            ):
+                raise RuntimeError(
+                    f"Wrong sidewalk straight stretch at block {block}: {x}, {y}, {heading}"
+                )
+            # Side midpoints: north side east (heading -90), east side south (180),
+            # south side west (heading 90).
+            midpoints = (
+                (1.5 * SIDE_LENGTH, (ox + 50.0, oy + CHUNK_SIZE - PATH_INSET), 90.0),
+                (2.5 * SIDE_LENGTH, (ox + CHUNK_SIZE - PATH_INSET, oy + 50.0), 180.0),
+                (3.5 * SIDE_LENGTH, (ox + 50.0, oy + PATH_INSET), 90.0),
+            )
+            for s, (ex, ey), eh in midpoints:
+                x, y, heading = sidewalk_pose(block, s, 1)
+                if abs(x - ex) > 1e-6 or abs(y - ey) > 1e-6:
+                    raise RuntimeError(
+                        f"Wrong sidewalk midpoint at block {block} s={s}: {x}, {y}"
+                    )
+                if abs(abs(heading) - abs(eh)) > 1e-6:
+                    raise RuntimeError(
+                        f"Wrong sidewalk heading at block {block} s={s}: {heading}"
+                    )
+            # Wrap-around, and the opposite direction gives the opposite heading.
+            wrapped = sidewalk_pose(block, 12.0 + LOOP_LENGTH, 1)
+            forward = sidewalk_pose(block, 12.0, 1)
+            if any(abs(a - b) > 1e-6 for a, b in zip(wrapped, forward)):
+                raise RuntimeError("Sidewalk position does not wrap around the loop")
+            reverse = sidewalk_pose(block, 12.0, -1)
+            if abs(reverse[0] - forward[0]) > 1e-6 or abs(reverse[1] - forward[1]) > 1e-6:
+                raise RuntimeError("Reverse sidewalk direction changed the position")
+            diff = abs((forward[2] - reverse[2]) % 360.0 - 180.0)
+            if diff > 1e-6:
+                raise RuntimeError(
+                    f"Reverse sidewalk heading is not opposite: {forward[2]}, {reverse[2]}"
+                )
+            for step in range(200):
+                s = LOOP_LENGTH * step / 200.0
+                for direction in (1, -1):
+                    x, y, heading = sidewalk_pose(block, s, direction)
+                    if not on_sidewalk(x, y, block):
+                        raise RuntimeError(
+                            f"Sidewalk pose left the sidewalk at block {block} s={s:.1f}"
+                        )
+                    nx, ny, _ = sidewalk_pose(block, s + 0.25 * direction, direction)
+                    dx, dy = nx - x, ny - y
+                    step_len = math.hypot(dx, dy)
+                    if step_len < 0.2:
+                        raise RuntimeError("Sidewalk heading probe did not move")
+                    fx = -math.sin(math.radians(heading))
+                    fy = math.cos(math.radians(heading))
+                    if (dx * fx + dy * fy) / step_len < 0.65:
+                        raise RuntimeError(
+                            f"Pedestrian heading does not face along the sidewalk at block {block} s={s:.1f}"
+                        )
+
+        # 2) Preload: people stand on sidewalks of loaded blocks in the spawn ring.
+        pedestrians = self.pedestrians
+        focus = (0.0, -20.0)
+        self.streaming.preload(focus)
+        loaded = self.streaming.loaded_coords()
+        stats = pedestrians.preload(focus, loaded)
+        if pedestrians.max_pedestrians != MAX_PEDESTRIANS:
+            raise RuntimeError(f"Pedestrian cap is wrong: {pedestrians.max_pedestrians}")
+        if len(pedestrians.pedestrians) != MAX_PEDESTRIANS:
+            raise RuntimeError(
+                f"Expected {MAX_PEDESTRIANS} pedestrians after preload, got {len(pedestrians.pedestrians)}"
+            )
+        if (
+            stats.pedestrians != MAX_PEDESTRIANS
+            or stats.walking != MAX_PEDESTRIANS
+            or stats.pausing != 0
+            or stats.spawned < MAX_PEDESTRIANS
+        ):
+            raise RuntimeError(f"Pedestrian stats after preload are wrong: {stats}")
+        for person in pedestrians.pedestrians:
+            dist = math.hypot(person.x - focus[0], person.y - focus[1])
+            if not (
+                PEDESTRIAN_SPAWN_MIN_DISTANCE - 1e-6
+                <= dist
+                <= PEDESTRIAN_SPAWN_MAX_DISTANCE + 1e-6
+            ):
+                raise RuntimeError(f"Pedestrian spawned {dist:.1f} m from the player")
+            if person.block not in loaded:
+                raise RuntimeError("Pedestrian spawned on a block whose chunk is not loaded")
+            if not on_sidewalk(person.x, person.y, person.block):
+                raise RuntimeError("Pedestrian spawned off the sidewalk")
+            if abs(person.np.getZ() - SIDEWALK_HEIGHT) > 1e-4:
+                raise RuntimeError(
+                    f"Pedestrian feet are at z={person.np.getZ():.2f}, expected {SIDEWALK_HEIGHT}"
+                )
+            if (
+                abs(person.np.getX() - person.x) > 1e-4
+                or abs(person.np.getY() - person.y) > 1e-4
+            ):
+                raise RuntimeError("Pedestrian scene node does not match its position")
+            if person.state != WALK:
+                raise RuntimeError(f"Pedestrian spawned in state {person.state}")
+            if not (
+                PEDESTRIAN_MIN_SPEED - 1e-6
+                <= person.walk_speed
+                <= PEDESTRIAN_MAX_SPEED + 1e-6
+            ):
+                raise RuntimeError(f"Pedestrian walk speed out of range: {person.walk_speed}")
+        for a in range(len(pedestrians.pedestrians)):
+            for b in range(a + 1, len(pedestrians.pedestrians)):
+                pa, pb = pedestrians.pedestrians[a], pedestrians.pedestrians[b]
+                if math.hypot(pa.x - pb.x, pa.y - pb.y) < PEDESTRIAN_MIN_SPACING - 1e-6:
+                    raise RuntimeError("Two pedestrians spawned too close together")
+        triangles = count_triangles(pedestrians.pedestrians[0].np)
+        if triangles != PEDESTRIAN_TRIANGLES:
+            raise RuntimeError(
+                f"Pedestrian mesh has {triangles} triangles, expected {PEDESTRIAN_TRIANGLES}"
+            )
+
+        # 3) Walk for 3 seconds in 1/30 s steps with a wide loaded set.
+        dt = 1.0 / 30.0
+        wide_loaded = {(i, j) for i in range(-4, 5) for j in range(-4, 5)}
+        start_pose = {person: (person.x, person.y) for person in pedestrians.pedestrians}
+        max_step = 0.0
+        for _ in range(90):
+            before = {person: (person.x, person.y) for person in pedestrians.pedestrians}
+            pedestrians.update(dt, focus, wide_loaded, car_speed=0.0)
+            if len(pedestrians.pedestrians) > MAX_PEDESTRIANS:
+                raise RuntimeError("Pedestrian count went over the cap")
+            for person in pedestrians.pedestrians:
+                if person not in before:
+                    raise RuntimeError("A new pedestrian appeared during the short move check")
+                bx, by = before[person]
+                step = math.hypot(person.x - bx, person.y - by)
+                if step > max_step:
+                    max_step = step
+                if not on_sidewalk(person.x, person.y, person.block):
+                    raise RuntimeError(
+                        f"Pedestrian left the sidewalk at ({person.x:.2f}, {person.y:.2f})"
+                    )
+        if set(pedestrians.pedestrians) != set(start_pose):
+            raise RuntimeError("Pedestrians were removed during the short move check")
+        step_limit = PEDESTRIAN_MAX_SPEED * dt + 0.02
+        if max_step > step_limit:
+            raise RuntimeError(
+                f"Pedestrian jumped {max_step:.3f} m in one step (limit {step_limit:.3f} m)"
+            )
+        moved = [
+            math.hypot(person.x - start_pose[person][0], person.y - start_pose[person][1])
+            for person in pedestrians.pedestrians
+        ]
+        movers = sum(1 for distance in moved if distance >= 1.0)
+        if movers < MAX_PEDESTRIANS - 4:
+            raise RuntimeError(
+                f"Only {movers} pedestrians walked at least 1 m in 3 seconds"
+            )
+
+        # 4) Pause: a paused person stays still, then walks on. A close moving car
+        # ends the pause and makes the person hurry.
+        person = pedestrians.pedestrians[0]
+        person.state = PAUSE
+        person.pause_left = 0.2
+        px, py = person.x, person.y
+        pedestrians.update(0.1, focus, wide_loaded, car_speed=0.0)
+        if (
+            person.state != PAUSE
+            or abs(person.x - px) > 1e-9
+            or abs(person.y - py) > 1e-9
+        ):
+            raise RuntimeError("A paused pedestrian moved or left the pause state")
+        pedestrians.update(0.15, focus, wide_loaded, car_speed=0.0)
+        if person.state != WALK:
+            raise RuntimeError("A paused pedestrian did not walk again after the pause")
+        if abs(person.x - px) > 1e-9 or abs(person.y - py) > 1e-9:
+            raise RuntimeError("A pedestrian moved during the step that ended its pause")
+        pedestrians.update(dt, focus, wide_loaded, car_speed=0.0)
+        if math.hypot(person.x - px, person.y - py) < 0.01:
+            raise RuntimeError("A pedestrian did not move after its pause ended")
+
+        person.state = PAUSE
+        person.pause_left = 2.0
+        px, py = person.x, person.y
+        pedestrians.update(dt, (px, py), wide_loaded, car_speed=10.0)
+        hurry_step = math.hypot(person.x - px, person.y - py)
+        hurry_expected = person.walk_speed * HURRY_FACTOR * dt
+        if not person.hurry or person.state != WALK:
+            raise RuntimeError("A close moving car did not end the pause and start a hurry")
+        if not (hurry_expected * 0.6 <= hurry_step <= hurry_expected + 1e-6):
+            raise RuntimeError(
+                f"A hurrying pedestrian moved {hurry_step:.3f} m, expected about {hurry_expected:.3f} m"
+            )
+        if hurry_expected <= person.walk_speed * dt:
+            raise RuntimeError("Hurrying is not faster than walking")
+        pedestrians.update(dt, (person.x, person.y), wide_loaded, car_speed=0.0)
+        if person.hurry:
+            raise RuntimeError("A pedestrian hurried with a stopped car nearby")
+
+        # 5) Jump 400 m ahead: people behind are removed and new ones spawn nearby.
+        far_focus = (0.0, focus[1] + 400.0)
+        self.streaming.preload(far_focus)
+        far_loaded = self.streaming.loaded_coords()
+        old_people = list(pedestrians.pedestrians)
+        pedestrians.update(0.05, far_focus, far_loaded, car_speed=0.0)
+        if any(any(person is old for old in old_people) for person in pedestrians.pedestrians):
+            raise RuntimeError("Pedestrians far behind the player were not removed")
+        for _ in range(90):
+            pedestrians.update(0.1, far_focus, far_loaded, car_speed=0.0)
+        if pedestrians.stats.pedestrians != MAX_PEDESTRIANS:
+            raise RuntimeError(
+                f"New pedestrians did not fill the ring after the jump: {pedestrians.stats.pedestrians}"
+            )
+        for person in pedestrians.pedestrians:
+            dist = math.hypot(person.x - far_focus[0], person.y - far_focus[1])
+            if dist > PEDESTRIAN_DESPAWN_DISTANCE:
+                raise RuntimeError(f"A pedestrian stayed {dist:.1f} m from the player")
+            if person.block not in far_loaded:
+                raise RuntimeError("A pedestrian is on a block chunk that is not loaded")
+            if not on_sidewalk(person.x, person.y, person.block):
+                raise RuntimeError("A pedestrian left the sidewalk after respawning")
+        after_jump = len(pedestrians.pedestrians)
+
+        # Back to the spawn area for the checks that follow.
+        self.streaming.preload(focus)
+        pedestrians.preload(focus, self.streaming.loaded_coords())
+        self._pedestrian_test_info = {
+            "blocks_checked": 3,
+            "loop_length_m": round(LOOP_LENGTH, 2),
+            "pedestrians_at_spawn": len(start_pose),
+            "mesh_triangles": triangles,
+            "movers_m_3s": movers,
+            "max_step_m": round(max_step, 3),
+            "hurry_step_m": round(hurry_step, 3),
+            "pedestrians_after_jump": after_jump,
+            "max_update_ms": round(pedestrians.max_update_ms, 3),
         }
 
     def _run_physics_self_test(self) -> None:
@@ -1308,6 +1596,9 @@ class GameApp(ShowBase):
                 self.traffic.preload(
                     self.car.get_state().position, self.streaming.loaded_coords()
                 )
+                self.pedestrians.preload(
+                    self.car.get_state().position, self.streaming.loaded_coords()
+                )
                 self.input.clear()
 
         self._shell_test_info = {
@@ -1502,6 +1793,28 @@ class GameApp(ShowBase):
         if not dots[1].isHidden():
             raise RuntimeError("An unused traffic dot stayed on the map")
 
+        # Pedestrian dots: inside the map they show, outside or unused they hide.
+        pedestrian_dots = minimap.pedestrian_dots
+        if len(pedestrian_dots) != 16:
+            raise RuntimeError(
+                f"Minimap pedestrian dot count is wrong: {len(pedestrian_dots)}"
+            )
+        hud.set_map(
+            (53.0, -27.0, 0.82),
+            0.0,
+            [],
+            [DotCar(78.0, -27.0), DotCar(300.0, -27.0)] + [DotCar(53.0, -27.0)] * 20,
+        )
+        if pedestrian_dots[0].isHidden() or abs(
+            pedestrian_dots[0].getX() - 25.0 * MAP_SCALE
+        ) > 1e-6:
+            raise RuntimeError("A pedestrian dot near the car is missing or misplaced")
+        if not pedestrian_dots[1].isHidden():
+            raise RuntimeError("A pedestrian dot far from the car is still shown")
+        hud.set_map((53.0, -27.0, 0.82), 0.0, [], [])
+        if not pedestrian_dots[0].isHidden():
+            raise RuntimeError("A pedestrian dot stayed on the map with no pedestrians")
+
         # 4) Play/pause flow: the engine and HUD follow the shell state.
         self.shell = Shell(MENU)
         self.menus.show(MENU)
@@ -1523,6 +1836,12 @@ class GameApp(ShowBase):
             raise RuntimeError("The engine pitch did not rise with throttle in the game loop")
         if not self.audio.engine.level > idle_volume:
             raise RuntimeError("The engine volume did not rise with throttle in the game loop")
+        if not any(not dot.isHidden() for dot in pedestrian_dots):
+            raise RuntimeError("No pedestrian dots showed on the map while driving")
+        if hud.pedestrian_text.getText() != f"Pedestrians: {len(self.pedestrians.pedestrians)}":
+            raise RuntimeError(
+                f"Pedestrian HUD text is wrong: {hud.pedestrian_text.getText()!r}"
+            )
         self._on_escape()
         if self.shell.state != PAUSED or self.audio.engine.playing:
             raise RuntimeError("The engine kept playing while paused")
@@ -1546,6 +1865,7 @@ class GameApp(ShowBase):
             "map_range_m": MAP_RANGE,
             "road_lines": len(minimap.vertical_lines) + len(minimap.horizontal_lines),
             "traffic_dots": len(dots),
+            "pedestrian_dots": len(pedestrian_dots),
         }
 
     def start_benchmark(self, seconds: float, out_path: Path | None = None) -> None:
@@ -1595,8 +1915,10 @@ class GameApp(ShowBase):
             "chunks_loaded": self.streaming.stats.loaded,
             "buildings_loaded": self.streaming.stats.buildings,
             "traffic_cars": len(self.traffic.cars),
+            "pedestrians": len(self.pedestrians.pedestrians),
             "streaming_update_max_ms": round(self.streaming.max_update_ms, 3),
             "traffic_update_max_ms": round(self.traffic.max_update_ms, 3),
+            "pedestrians_update_max_ms": round(self.pedestrians.max_update_ms, 3),
         }
 
 

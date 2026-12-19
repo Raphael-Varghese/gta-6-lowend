@@ -15,6 +15,8 @@ These are not files under `assets/`, but are built at run time by this project's
 
 - Flat ground: `CardMaker` in `vice_city/render/scene.py`.
 - Test lamp: colored boxes in `vice_city/render/scene.py` and `vice_city/render/shapes.py`.
+- City blocks, traffic cars, and pedestrians: colored boxes built at run time with `make_boxes` in `vice_city/render/shapes.py`. Traffic car colors are in `vice_city/traffic/spawner.py`; pedestrian colors are in `vice_city/pedestrians/system.py`.
+- Minimap: DirectGUI frames and an on-screen "N" text in `vice_city/render/minimap.py`.
 
 ## Rebuilding the car model
 

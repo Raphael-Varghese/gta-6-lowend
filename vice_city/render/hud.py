@@ -1,4 +1,4 @@
-"""2D overlay: stage line, controls help, FPS counter, chunk stats, traffic count, speed, and map."""
+"""2D overlay: stage line, controls help, FPS, chunk stats, traffic and people counts, speed, map."""
 
 from __future__ import annotations
 
@@ -68,6 +68,15 @@ class Hud:
             **font_args,
         )
         self._nodes.append(self.traffic_text)
+        self.pedestrian_text = OnscreenText(
+            text="Pedestrians: --",
+            pos=(0.04, -0.336),
+            scale=0.040,
+            fg=(0.72, 0.96, 0.96, 1.0),
+            parent=showbase.a2dTopLeft,
+            **font_args,
+        )
+        self._nodes.append(self.pedestrian_text)
         self.speed_text = OnscreenText(
             text="0 km/h",
             pos=(0.06, 0.08),
@@ -89,9 +98,11 @@ class Hud:
                 node.hide()
         self.minimap.set_visible(visible)
 
-    def set_map(self, position, heading_deg: float = 0.0, traffic_cars=()) -> None:
-        """Update the minimap roads, traffic dots, and player heading."""
-        self.minimap.update(position, heading_deg, traffic_cars)
+    def set_map(
+        self, position, heading_deg: float = 0.0, traffic_cars=(), pedestrians=()
+    ) -> None:
+        """Update the minimap roads, traffic and pedestrian dots, and player heading."""
+        self.minimap.update(position, heading_deg, traffic_cars, pedestrians)
 
     def set_speed(self, speed_ms: float) -> None:
         """Show the absolute speed in km/h."""
@@ -100,6 +111,10 @@ class Hud:
     def set_traffic_count(self, count: int) -> None:
         """Show the number of traffic cars in the world."""
         self.traffic_text.setText(f"Traffic: {count} cars")
+
+    def set_pedestrian_count(self, count: int) -> None:
+        """Show the number of pedestrians in the world."""
+        self.pedestrian_text.setText(f"Pedestrians: {count}")
 
     def set_world_stats(self, stats) -> None:
         """Show chunk streaming counts and the car's current chunk."""
