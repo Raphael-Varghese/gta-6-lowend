@@ -21,6 +21,8 @@ from ..settings import (
     DISPLAY_MODES,
     DRAW_DISTANCE_OPTIONS,
     FPS_CAP_OPTIONS,
+    RENDERER_LABELS,
+    RENDERER_MODES,
     RESOLUTION_OPTIONS,
     Settings,
     cycle_value,
@@ -340,6 +342,13 @@ class GameMenus:
                 value=self._draw_distance_text,
             ),
             RowSpec(
+                "renderer",
+                "Renderer",
+                "choice",
+                on_adjust=lambda d: self._adjust_choice("renderer", RENDERER_MODES, d),
+                value=self._renderer_text,
+            ),
+            RowSpec(
                 "master_volume",
                 "Master volume",
                 "choice",
@@ -494,6 +503,9 @@ class GameMenus:
 
     def _draw_distance_text(self) -> str:
         return f"{self._get_settings().draw_distance:.0f} m"
+
+    def _renderer_text(self) -> str:
+        return RENDERER_LABELS.get(self._get_settings().renderer, "Auto")
 
     def _volume_text(self, key: str) -> str:
         return f"{int(round(getattr(self._get_settings(), key) * 100))}%"

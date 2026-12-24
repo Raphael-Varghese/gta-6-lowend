@@ -3,7 +3,8 @@
 
 from PyInstaller.utils.hooks import collect_all
 
-datas = []
+# Scene shader files (GLSL 1.20) must ship inside the EXE; without them the game falls back to classic lights.
+datas = [("vice_city/render/shaders", "vice_city/render/shaders")]
 binaries = []
 hiddenimports = []
 

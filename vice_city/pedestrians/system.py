@@ -18,7 +18,13 @@ from dataclasses import dataclass
 
 from panda3d.core import NodePath
 
-from ..render.shapes import make_boxes
+from .rig import (
+    PEDESTRIAN_BOXES,
+    PEDESTRIAN_TRIANGLES,
+    SCALE_MAX,
+    SCALE_MIN,
+    build_pedestrian,
+)
 from .sidewalk import LOOP_LENGTH, sidewalk_pose
 from .walker import Pedestrian
 
@@ -60,10 +66,6 @@ HAIR_COLORS = (
     (0.72, 0.58, 0.30, 1.0),
     (0.58, 0.20, 0.62, 1.0),  # pink hair
 )
-PEDESTRIAN_BOXES = 7  # two legs, torso, two arms, head, hair
-PEDESTRIAN_TRIANGLES = PEDESTRIAN_BOXES * 12  # 84
-
-
 @dataclass
 class PedestrianStats:
     """Counters from the last pedestrian update."""
@@ -73,23 +75,6 @@ class PedestrianStats:
     pausing: int = 0
     spawned: int = 0  # total since the system was created
     removed: int = 0  # total since the system was created
-
-
-def build_pedestrian(name: str, shirt_color, pants_color, skin_color, hair_color) -> NodePath:
-    """Return one low-poly person in local space: facing +Y, feet on z = 0."""
-    boxes = [
-        # Legs.
-        ((0.17, 0.22, 0.80), pants_color, (-0.11, 0.0, 0.40)),
-        ((0.17, 0.22, 0.80), pants_color, (0.11, 0.0, 0.40)),
-        # Torso and arms.
-        ((0.44, 0.26, 0.62), shirt_color, (0.0, 0.0, 1.11)),
-        ((0.13, 0.18, 0.56), shirt_color, (-0.30, 0.0, 1.08)),
-        ((0.13, 0.18, 0.56), shirt_color, (0.30, 0.0, 1.08)),
-        # Head and hair.
-        ((0.24, 0.24, 0.28), skin_color, (0.0, 0.0, 1.58)),
-        ((0.27, 0.27, 0.10), hair_color, (0.0, 0.0, 1.75)),
-    ]
-    return make_boxes(name, boxes)
 
 
 class PedestrianSystem:
@@ -237,7 +222,8 @@ class PedestrianSystem:
             hair = HAIR_COLORS[self._rng.randrange(len(HAIR_COLORS))]
             name = f"pedestrian_{self._next_pedestrian_id}"
             self._next_pedestrian_id += 1
-            np = build_pedestrian(name, shirt, pants, skin, hair)
+            scale = self._rng.uniform(SCALE_MIN, SCALE_MAX)
+            np = build_pedestrian(name, shirt, pants, skin, hair, scale)
             np.reparentTo(self.root)
             walk_speed = self._rng.uniform(self.min_speed, self.max_speed)
             person_rng = random.Random(self._rng.getrandbits(64))

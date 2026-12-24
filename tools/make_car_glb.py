@@ -1,8 +1,19 @@
-"""Build the original low-poly test car and write it as assets/models/car.glb.
+"""Build the original player car model and write it as assets/models/car.glb.
 
-The model is made only from boxes and cylinders written by this script, so the
-project owns it under the same MIT license as the code. Run it again after a
-change:
+The car is made only from triangles written by this project's own code
+(`vice_city/render/vehicle_mesh.py`), so the project owns it under the same
+MIT license as the code. Geometry uses vertex colours only: no textures, no
+normal maps, and no PBR material inputs are needed to draw it.
+
+Node layout in the GLB (loaded as Z-up: +X right, +Y forward, +Z up):
+
+    PlayerCar
+      Body                       body, glass, lights, trim, wing
+      Wheel_FL, Wheel_FR         front wheels (steer and spin in game)
+      Wheel_RL, Wheel_RR         rear wheels (spin in game)
+
+Each wheel node sits at its hub center, so rotating the node spins the wheel.
+Run it again after a change:
 
     python tools/make_car_glb.py
 """
@@ -11,129 +22,63 @@ from __future__ import annotations
 
 import json
 import struct
+import sys
 from pathlib import Path
 
-# glTF coordinates: +Y is up, +Z points to the back of the car, so the front
-# of the car is at -Z. Panda3D converts this to Z-up with the front at +Y.
+ROOT = Path(__file__).resolve().parent.parent
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from vice_city.render.vehicle_mesh import PLAYER_BODY, build_player_car_parts  # noqa: E402
 
 MATERIALS = [
-    ("body", (0.95, 0.24, 0.50, 1.0), 0.0, 0.45),
-    ("trim", (0.12, 0.12, 0.14, 1.0), 0.0, 0.70),
-    ("glass", (0.10, 0.17, 0.25, 1.0), 0.0, 0.15),
-    ("tire", (0.04, 0.04, 0.05, 1.0), 0.0, 0.90),
-    ("rim", (0.78, 0.80, 0.84, 1.0), 0.6, 0.30),
-    ("headlight", (1.0, 0.94, 0.72, 1.0), 0.0, 0.30),
-    ("taillight", (0.90, 0.10, 0.12, 1.0), 0.0, 0.30),
-]
-MAT_INDEX = {name: i for i, (name, *_rest) in enumerate(MATERIALS)}
-
-
-def _sub(a, b):
-    return (a[0] - b[0], a[1] - b[1], a[2] - b[2])
-
-
-def _cross(a, b):
-    return (
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    )
-
-
-def _dot(a, b):
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-
-
-def _quad(parts, mat, p0, p1, p2, p3, normal):
-    """Add a flat quad. Flip the winding if it does not face `normal`."""
-    if _dot(_cross(_sub(p1, p0), _sub(p2, p0)), normal) < 0:
-        p1, p3 = p3, p1
-    verts = [p0, p1, p2, p3]
-    base = len(parts[mat]["positions"])
-    parts[mat]["positions"].extend(verts)
-    parts[mat]["normals"].extend([normal] * 4)
-    parts[mat]["indices"].extend([base, base + 1, base + 2, base, base + 2, base + 3])
-
-
-def add_box(parts, mat, center, size):
-    cx, cy, cz = center
-    hx, hy, hz = size[0] / 2, size[1] / 2, size[2] / 2
-    x0, x1 = cx - hx, cx + hx
-    y0, y1 = cy - hy, cy + hy
-    z0, z1 = cz - hz, cz + hz
-    _quad(parts, mat, (x1, y0, z0), (x1, y1, z0), (x1, y1, z1), (x1, y0, z1), (1, 0, 0))
-    _quad(parts, mat, (x0, y0, z0), (x0, y0, z1), (x0, y1, z1), (x0, y1, z0), (-1, 0, 0))
-    _quad(parts, mat, (x0, y1, z0), (x0, y1, z1), (x1, y1, z1), (x1, y1, z0), (0, 1, 0))
-    _quad(parts, mat, (x0, y0, z0), (x1, y0, z0), (x1, y0, z1), (x0, y0, z1), (0, -1, 0))
-    _quad(parts, mat, (x0, y0, z1), (x1, y0, z1), (x1, y1, z1), (x0, y1, z1), (0, 0, 1))
-    _quad(parts, mat, (x0, y0, z0), (x0, y1, z0), (x1, y1, z0), (x1, y0, z0), (0, 0, -1))
-
-
-def add_cylinder_x(parts, mat, center, radius, half_width, segments=16):
-    """Add a cylinder whose axis runs along X, used for the wheels."""
-    import math
-
-    cx, cy, cz = center
-    x0, x1 = cx - half_width, cx + half_width
-    for i in range(segments):
-        a0 = 2 * math.pi * i / segments
-        a1 = 2 * math.pi * (i + 1) / segments
-        y0, z0 = cy + radius * math.cos(a0), cz + radius * math.sin(a0)
-        y1, z1 = cy + radius * math.cos(a1), cz + radius * math.sin(a1)
-        mid = (a0 + a1) / 2
-        normal = (0.0, math.cos(mid), math.sin(mid))
-        _quad(parts, mat, (x0, y0, z0), (x1, y0, z0), (x1, y1, z1), (x0, y1, z1), normal)
-        # End caps, one triangle per segment.
-        for x, sign in ((x0, -1.0), (x1, 1.0)):
-            base = len(parts[mat]["positions"])
-            parts[mat]["positions"].extend([(x, cy, cz), (x, y0, z0), (x, y1, z1)])
-            parts[mat]["normals"].extend([(sign, 0, 0)] * 3)
-            tri = [base, base + 1, base + 2]
-            v0 = _sub(parts[mat]["positions"][tri[1]], parts[mat]["positions"][tri[0]])
-            v1 = _sub(parts[mat]["positions"][tri[2]], parts[mat]["positions"][tri[0]])
-            if _cross(v0, v1)[0] * sign < 0:
-                tri = [base, base + 2, base + 1]
-            parts[mat]["indices"].extend(tri)
-
-
-def build_parts():
-    parts = {
-        name: {"positions": [], "normals": [], "indices": []}
-        for name, *_rest in MATERIALS
+    {
+        "name": "paint",
+        "pbrMetallicRoughness": {
+            "baseColorFactor": [1.0, 1.0, 1.0, 1.0],
+            "metallicFactor": 0.0,
+            "roughnessFactor": 0.6,
+        },
     }
-
-    # Main body and cabin.
-    add_box(parts, "body", (0.0, 0.65, 0.0), (1.80, 0.50, 4.30))
-    add_box(parts, "body", (0.0, 1.15, 0.35), (1.55, 0.50, 2.00))
-
-    # Glass panes that stick out slightly from the cabin.
-    add_box(parts, "glass", (0.0, 1.16, -0.66), (1.36, 0.34, 0.05))
-    add_box(parts, "glass", (0.0, 1.16, 1.36), (1.36, 0.34, 0.05))
-    for side in (-1.0, 1.0):
-        add_box(parts, "glass", (side * 0.78, 1.16, 0.35), (0.05, 0.34, 1.62))
-
-    # Bumpers, headlights and taillights.
-    add_box(parts, "trim", (0.0, 0.48, -2.20), (1.76, 0.22, 0.16))
-    add_box(parts, "trim", (0.0, 0.48, 2.20), (1.76, 0.22, 0.16))
-    for side in (-1.0, 1.0):
-        add_box(parts, "headlight", (side * 0.62, 0.72, -2.17), (0.32, 0.14, 0.08))
-        add_box(parts, "taillight", (side * 0.62, 0.74, 2.17), (0.34, 0.12, 0.08))
-
-    # Four wheels with rims on both sides.
-    for side in (-1.0, 1.0):
-        for z in (-1.38, 1.38):
-            center = (side * 0.86, 0.36, z)
-            add_cylinder_x(parts, "tire", center, 0.36, 0.13)
-            add_cylinder_x(parts, "rim", center, 0.20, 0.14)
-
-    return parts
+]
 
 
-def build_glb(parts) -> bytes:
+def _to_gltf(point):
+    """Panda Z-up (X right, Y forward, Z up) -> glTF Y-up (X right, Y up, Z back)."""
+    x, y, z = point
+    return (float(x), float(z), float(-y))
+
+
+def _triangle_normals(p0, p1, p2):
+    ax, ay, az = p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]
+    bx, by, bz = p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]
+    nx, ny, nz = ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx
+    length = (nx * nx + ny * ny + nz * nz) ** 0.5
+    if length < 1e-12:
+        return (0.0, 1.0, 0.0)
+    return (nx / length, ny / length, nz / length)
+
+
+def _expand(tris):
+    """Convert flat-colored Panda triangles to glTF-space per-vertex arrays."""
+    positions, normals, colors = [], [], []
+    for p0, p1, p2, color in tris:
+        gp = [_to_gltf(p) for p in (p0, p1, p2)]
+        normal = _triangle_normals(*gp)
+        for p in gp:
+            positions.append(p)
+            normals.append(normal)
+            colors.append((float(color[0]), float(color[1]), float(color[2]), float(color[3])))
+    return positions, normals, colors
+
+
+def build_glb(body_color=PLAYER_BODY) -> tuple[bytes, dict]:
+    """Return the GLB bytes and a small summary of the generated model."""
+    parts = build_player_car_parts(body_color)
     blob = bytearray()
     buffer_views = []
     accessors = []
-    primitives = []
+    meshes = []
 
     def add_view(data: bytes, target: int) -> int:
         while len(blob) % 4:
@@ -145,99 +90,96 @@ def build_glb(parts) -> bytes:
         )
         return len(buffer_views) - 1
 
-    for name, _color, _metallic, _roughness in MATERIALS:
-        part = parts[name]
-        positions = part["positions"]
+    def add_accessor(view: int, component_type: int, count: int, kind: str, minmax=None) -> int:
+        entry = {
+            "bufferView": view,
+            "componentType": component_type,
+            "count": count,
+            "type": kind,
+        }
+        if minmax is not None:
+            entry["min"], entry["max"] = minmax
+        accessors.append(entry)
+        return len(accessors) - 1
+
+    def make_mesh(name: str, tris) -> int:
+        positions, normals, colors = _expand(tris)
         if not positions:
-            continue
-        pos_data = b"".join(struct.pack("<3f", *p) for p in positions)
-        nrm_data = b"".join(struct.pack("<3f", *n) for n in part["normals"])
-        idx_data = b"".join(struct.pack("<H", i) for i in part["indices"])
-
-        pos_view = add_view(pos_data, 34962)
-        nrm_view = add_view(nrm_data, 34962)
-        idx_view = add_view(idx_data, 34963)
-
+            raise ValueError(f"Mesh {name} has no triangles")
+        pos_view = add_view(b"".join(struct.pack("<3f", *p) for p in positions), 34962)
+        nrm_view = add_view(b"".join(struct.pack("<3f", *n) for n in normals), 34962)
+        col_view = add_view(b"".join(struct.pack("<4f", *c) for c in colors), 34962)
         mins = [min(p[k] for p in positions) for k in range(3)]
         maxs = [max(p[k] for p in positions) for k in range(3)]
+        pos_acc = add_accessor(pos_view, 5126, len(positions), "VEC3", (mins, maxs))
+        nrm_acc = add_accessor(nrm_view, 5126, len(normals), "VEC3")
+        col_acc = add_accessor(col_view, 5126, len(colors), "VEC4")
+        meshes.append(
+            {
+                "name": name,
+                "primitives": [
+                    {
+                        "attributes": {"POSITION": pos_acc, "NORMAL": nrm_acc, "COLOR_0": col_acc},
+                        "material": 0,
+                    }
+                ],
+            }
+        )
+        return len(meshes) - 1
 
-        pos_acc = len(accessors)
-        accessors.append(
-            {
-                "bufferView": pos_view,
-                "componentType": 5126,
-                "count": len(positions),
-                "type": "VEC3",
-                "min": mins,
-                "max": maxs,
-            }
-        )
-        nrm_acc = len(accessors)
-        accessors.append(
-            {"bufferView": nrm_view, "componentType": 5126, "count": len(positions), "type": "VEC3"}
-        )
-        idx_acc = len(accessors)
-        accessors.append(
-            {
-                "bufferView": idx_view,
-                "componentType": 5123,
-                "count": len(part["indices"]),
-                "type": "SCALAR",
-            }
-        )
-        primitives.append(
-            {
-                "attributes": {"POSITION": pos_acc, "NORMAL": nrm_acc},
-                "indices": idx_acc,
-                "material": MAT_INDEX[name],
-            }
-        )
+    body_mesh = make_mesh("PlayerBody", parts["body"])
+    wheel_mesh = make_mesh("PlayerWheel", parts["wheel"])
 
+    nodes = [
+        {"name": "PlayerCar", "children": [1] + [2 + i for i in range(len(parts["wheel_centers"]))]},
+        {"name": "Body", "mesh": body_mesh},
+    ]
+    for name, center in parts["wheel_centers"]:
+        nodes.append({"name": name, "mesh": wheel_mesh, "translation": list(_to_gltf(center))})
+
+    while len(blob) % 4:
+        blob.append(0)
     gltf = {
         "asset": {"version": "2.0", "generator": "tools/make_car_glb.py"},
         "scene": 0,
         "scenes": [{"nodes": [0]}],
-        "nodes": [{"mesh": 0, "name": "TestCar"}],
-        "meshes": [{"name": "TestCar", "primitives": primitives}],
-        "materials": [
-            {
-                "name": name,
-                "pbrMetallicRoughness": {
-                    "baseColorFactor": list(color),
-                    "metallicFactor": metallic,
-                    "roughnessFactor": roughness,
-                },
-            }
-            for name, color, metallic, roughness in MATERIALS
-        ],
+        "nodes": nodes,
+        "meshes": meshes,
+        "materials": MATERIALS,
         "buffers": [{"byteLength": len(blob)}],
         "bufferViews": buffer_views,
         "accessors": accessors,
     }
-
     gltf_bytes = json.dumps(gltf, separators=(",", ":")).encode("utf-8")
     while len(gltf_bytes) % 4:
         gltf_bytes += b" "
-    while len(blob) % 4:
-        blob.append(0)
 
     total = 12 + 8 + len(gltf_bytes) + 8 + len(blob)
     out = bytearray()
     out.extend(struct.pack("<4sII", b"glTF", 2, total))
-    out.extend(struct.pack("<II", len(gltf_bytes), 0x4E4F534A))  # JSON
+    out.extend(struct.pack("<II", len(gltf_bytes), 0x4E4F534A))  # JSON chunk
     out.extend(gltf_bytes)
-    out.extend(struct.pack("<II", len(blob), 0x004E4942))  # BIN
+    out.extend(struct.pack("<II", len(blob), 0x004E4942))  # BIN chunk
     out.extend(blob)
-    return bytes(out)
+    summary = {
+        "triangles": parts["triangles"],
+        "body_triangles": len(parts["body"]),
+        "wheel_triangles": len(parts["wheel"]),
+        "wheels": [name for name, _center in parts["wheel_centers"]],
+        "vertices": len(parts["body"]) * 3 + len(parts["wheel_centers"]) * len(parts["wheel"]) * 3,
+    }
+    return bytes(out), summary
 
 
 def main() -> None:
-    root = Path(__file__).resolve().parent.parent
-    out_path = root / "assets" / "models" / "car.glb"
+    out_path = ROOT / "assets" / "models" / "car.glb"
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    data = build_glb(build_parts())
+    data, summary = build_glb()
     out_path.write_bytes(data)
-    print(f"Wrote {out_path} ({len(data)} bytes)")
+    print(
+        f"Wrote {out_path} ({len(data)} bytes, {summary['triangles']} triangles: "
+        f"body {summary['body_triangles']}, 4 wheels x {summary['wheel_triangles']})"
+    )
 
 
 if __name__ == "__main__":

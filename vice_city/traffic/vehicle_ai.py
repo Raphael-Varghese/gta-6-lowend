@@ -7,6 +7,8 @@ speed and picks straight, right, or left at every junction.
 
 from __future__ import annotations
 
+import math
+
 from panda3d.core import NodePath
 
 from .road_graph import (
@@ -21,6 +23,7 @@ from .road_graph import (
 )
 
 TRAFFIC_Z = 0.02  # metres above the road surface, avoids z-fighting
+DEFAULT_WHEEL_RADIUS = 0.32  # metres, used when a car mesh has no wheel_radius tag
 
 
 class TrafficCar:
@@ -51,13 +54,38 @@ class TrafficCar:
         self.x = 0.0
         self.y = 0.0
         self.heading = 0.0
+        # Wheel axles (front and rear) spin with the distance driven.
+        self.wheel_radius = (
+            float(np.getPythonTag("wheel_radius"))
+            if np.hasPythonTag("wheel_radius")
+            else DEFAULT_WHEEL_RADIUS
+        )
+        self.axles = [
+            axle
+            for axle in (np.find("**/axle_front"), np.find("**/axle_rear"))
+            if not axle.isEmpty()
+        ]
+        self.wheel_spin = 0.0
+        self._apply_spin()
         self._place_straight()
 
+    def _apply_spin(self) -> None:
+        for axle in self.axles:
+            axle.setP(self.wheel_spin)
+
+    def _spin_wheels(self, distance: float) -> None:
+        """Roll the wheels for a driven distance in metres (forward = negative pitch)."""
+        if not self.axles or self.wheel_radius <= 0.0 or distance == 0.0:
+            return
+        self.wheel_spin = (self.wheel_spin - math.degrees(distance / self.wheel_radius)) % 360.0
+        self._apply_spin()
+
     def advance(self, dt: float) -> None:
-        """Move the car along its lane at its current speed."""
+        """Move the car along its lane at its current speed and roll its wheels."""
         if dt <= 0.0:
             return
         distance = self.speed * dt
+        self._spin_wheels(distance)
         if distance <= 0.0:
             if self.curve is not None:
                 self._place_curve()

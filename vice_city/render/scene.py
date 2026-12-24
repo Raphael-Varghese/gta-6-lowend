@@ -1,6 +1,8 @@
-"""Scene base: sky, flat ground, one GLB car model, and lights.
+"""Scene base: sunset sky dome, flat ground, the player car GLB, and classic lights.
 
 The city itself comes from `vice_city.world.streaming.StreamingWorld`.
+The sky dome is a plain vertex-coloured mesh with shaders, fog, and lights
+switched off on it, so it stays the same in shader and classic renderer mode.
 """
 
 from __future__ import annotations
@@ -8,22 +10,21 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import gltf
-from panda3d.core import (
-    AmbientLight,
-    CardMaker,
-    DirectionalLight,
-    GeomNode,
-    GeomTriangles,
-    GeomTrifans,
-    GeomTristrips,
-    NodePath,
-)
+from panda3d.core import AmbientLight, DirectionalLight, GeomNode, GeomTriangles, GeomTristrips, GeomTrifans, NodePath
 
 from ..paths import asset_path
+from .lighting import (
+    CLASSIC_AMBIENT_COLOR,
+    CLASSIC_SUN_COLOR,
+    FOG_COLOR,
+    SUN_DIRECTION,
+)
+from .shapes import make_boxes
+from .sky import build_sky
 
-SKY_COLOR = (0.98, 0.71, 0.58, 1.0)
+SKY_COLOR = FOG_COLOR  # window background behind the dome is the horizon colour
 GROUND_HALF_SIZE = 4000.0
-GROUND_COLOR = (0.30, 0.33, 0.37, 1.0)
+GROUND_COLOR = (0.27, 0.30, 0.36, 1.0)
 CAR_MODEL = ("models", "car.glb")
 
 
@@ -33,6 +34,7 @@ class TestScene:
 
     ground: NodePath
     car_model: NodePath
+    sky: NodePath
     triangles: int
 
 
@@ -54,25 +56,27 @@ def count_triangles(root: NodePath) -> int:
 
 
 def _build_lighting(render: NodePath) -> None:
+    """Fixed-function lights for classic mode (the GLSL shader uses the same palette)."""
     ambient = AmbientLight("ambient")
-    ambient.setColor((0.55, 0.52, 0.58, 1.0))
+    ambient.setColor((*CLASSIC_AMBIENT_COLOR, 1.0))
     render.setLight(render.attachNewNode(ambient))
 
     sun = DirectionalLight("sun")
-    sun.setColor((1.0, 0.94, 0.84, 1.0))
+    sun.setColor((*CLASSIC_SUN_COLOR, 1.0))
+    # A directional light shines along its direction vector, so it travels away from the sun.
+    sun.setDirection(-SUN_DIRECTION)
     sun_np = render.attachNewNode(sun)
-    sun_np.setHpr(35, -55, 0)
+    sun_np.setName("sun")
     render.setLight(sun_np)
 
 
 def _build_ground(render: NodePath) -> NodePath:
-    # Sits 2 cm below the road surface so the road does not z-fight with it.
-    card = CardMaker("ground")
-    card.setFrame(-GROUND_HALF_SIZE, GROUND_HALF_SIZE, -GROUND_HALF_SIZE, GROUND_HALF_SIZE)
-    card.setColor(*GROUND_COLOR)
-    ground = render.attachNewNode(card.generate())
-    ground.setName("ground")
-    ground.setPos(0.0, 0.0, -0.02)
+    """One huge box with its top face 2 cm below the road, so the road never z-fights."""
+    ground = make_boxes(
+        "ground",
+        [((2.0 * GROUND_HALF_SIZE, 2.0 * GROUND_HALF_SIZE, 0.04), GROUND_COLOR, (0.0, 0.0, -0.04))],
+    )
+    ground.reparentTo(render)
     return ground
 
 
@@ -87,15 +91,15 @@ def _build_car_model(render: NodePath) -> NodePath:
 def build_test_scene(showbase) -> TestScene:
     """Build the base scene under `showbase.render` and return its handles.
 
-    The car model is returned unattached so the vehicle can parent it to the
-    physics chassis.
+    The car model is returned so the vehicle can parent it to the physics chassis.
     """
     render = showbase.render
     showbase.setBackgroundColor(*SKY_COLOR)
 
     _build_lighting(render)
     ground = _build_ground(render)
+    sky = build_sky(render)
     car_model = _build_car_model(render)
 
     triangles = count_triangles(render)
-    return TestScene(ground=ground, car_model=car_model, triangles=triangles)
+    return TestScene(ground=ground, car_model=car_model, sky=sky, triangles=triangles)

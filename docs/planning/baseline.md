@@ -2,6 +2,11 @@
 
 This file records the render baseline for Stage 2 (M1). Any later change that raises draw calls or triangle counts by 20% or more is a review point.
 
+> Note: this page is the historical v0.2.0 baseline. The 1.1.0 rendering upgrade
+> (shader pipeline, sky dome, detailed car GLB, jointed pedestrians, and lofted
+> traffic) is documented with its new counts in
+> [rendering-notes.md](rendering-notes.md).
+
 ## Scene contents (v0.2.0)
 
 | Item | Source | Notes |

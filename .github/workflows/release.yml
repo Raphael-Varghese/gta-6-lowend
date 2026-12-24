@@ -75,30 +75,34 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Release 1.0: Delivery Runs, Radio, and City"
+          name: "v${{ steps.version.outputs.version }} - Release 1.1: Shaders, Models, and Animation"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Version 1.0.0 is the largest build: the city, driving, traffic, pedestrians, audio, HUD, menus, and settings, plus delivery runs and a two-station radio.
+            Version 1.1.0 focuses on rendering, GPU work, models, and animation. It keeps everything from 1.0.0 and needs no PBR, no textures, and no normal maps to draw the world.
 
-            **Delivery runs (press M while driving)**
-            - A yellow dotted ring and a floating beacon show a pickup point on a road 50 to 120 m from the car. Drive within 12 m of the center to pick it up.
-            - A pink dropoff point then appears 140 to 320 m away, with a fresh leg timer (25 to 60 s, based on leg length). Reach it to earn cash: $50 base, $0.80 per metre, and $2 per second left on the timer. A new dropoff follows each delivery.
-            - Press M again to cancel. Pausing freezes the timer and hides the marker. If the timer runs out, the run ends and the HUD shows the result. The best cash and delivery count are saved to `%USERPROFILE%\.gta6lowend\records.json` next to the settings file, and survive restarts. Bad records values are clamped safely.
-            - The HUD has a delivery line (pick up / drop off, time left, cash, best) and the minimap shows the active target as a larger yellow or pink dot. When the target is more than 130 m away, the dot stops at the map edge in its direction.
+            **Renderer with a classic fallback**
+            - New Renderer setting: Auto, Shader (GLSL), or Classic (no shader). Auto uses the GLSL 1.20 scene shader on OpenGL 2.1 or newer and fixed-function lights on older drivers.
+            - The shader does wrapped sunset sun light, sky-tinted ambient, a soft specular, a pink rim glow, and distance fog that blends into the horizon. If the shader files cannot load, the game drops to classic mode and keeps running.
+            - Classic mode uses the same palette with fixed-function ambient and directional lights and built-in fog. Fog now follows the draw distance (starts at 35%, full at 100%).
+            - New sky: one 288-triangle mesh with a sunset gradient dome, nine cloud streaks, and a two-layer sun disc. It stays the same in both renderer modes.
 
-            **Radio (press N)**
-            - Two generated looping tracks: Vice FM (soft chord pad) and Neon 84 (synthwave bass and 16th-note arpeggio). N switches station and wraps around. The HUD shows the current station. The music volume setting controls both stations.
-            - A new short two-tone chime plays at each pickup and dropoff. The engine and all five sound files are still made in code with sine waves; no outside audio assets are used.
+            **Models**
+            - New player car GLB: 1,146 triangles (was 656), 81,720 bytes, four named wheel nodes, sloped lofted body, glass canopy, wing, lights, mirrors, and spokes. Vertex colours only.
+            - Traffic cars now come in two lofted styles: sedan (722 triangles) and van (740 triangles), in eight paint colours, each with front and rear wheel axles that spin with travel.
+
+            **Animation**
+            - Player car: wheels spin with real speed, front wheels steer with the steering angle, and the body pitches under acceleration and rolls in turns. Reset clears it.
+            - Pedestrians: articulated 9-part figures (204 triangles) with a full walk cycle (swinging legs and arms, knee and elbow bend, torso bob, lean, and twist), a bigger and faster hurry stride, and an idle pose with breathing and a slow look around.
 
             **Everything from earlier versions**
-            - Seeded procedural city in 100 m streamed chunks with LOD and distance culling, lane-following traffic (up to 12 cars), and sidewalk pedestrians (up to 16 people) with pauses and a hurry reaction to a close moving car.
-            - Bullet raycast car with a follow camera; main menu, pause menu, and settings screen (resolution, display mode, FPS cap, draw distance, master/music/effects volume) that apply at once and are saved. The engine sound follows speed and throttle.
-            - The minimap shows roads, the player dot with heading, traffic dots, and pedestrian dots. The HUD shows speed, FPS, frame time, world counts, delivery, and radio.
+            - Seeded procedural city in streamed chunks, lane-following traffic (12 cars), sidewalk pedestrians (16 people), Bullet raycast car, delivery runs with timer, marker, minimap target, saved records, two radio stations, delivery chime, engine sound, HUD, menus, and settings (with the new Renderer row).
 
             **Self-test and benchmark**
-            - `--self-test` builds the scene without a window and checks the city generator, streaming (including a 10.8 km leak check), traffic, pedestrians, driving and collisions, the shell and every setting, engine audio, HUD and minimap dots (including the target dot edge clamp), delivery logic and records, the world mission marker, radio station switching, and the full mission flow. Returns exit code 0 on success. It uses a silent audio backend and temporary settings and records files.
-            - `--benchmark` starts in the game directly, measures frame times for 10 seconds, saves `benchmark.json`, and quits. The result includes `pedestrians` and `radio_station` as well as the earlier fields. `--version` prints the version.
+            - `--self-test` now also checks renderer choice for 12 setting/OpenGL cases, shader files and GLSL 120 inputs, the shader fallback path, classic fog, sky geometry, car model nodes and triangle count, wheel spin and steering, body tilt and reset, traffic styles, axles, and wheel spin, the pedestrian rig and pose curves, and the Renderer row in the real settings screen. Returns exit code 0 on success with no window and a silent audio backend.
+            - `--benchmark` starts in the game, measures frame times, saves `benchmark.json`, and quits. The result now includes `renderer`, `renderer_requested`, and `gl_version` next to the earlier fields. `--version` prints the version.
+
+            **Not verified in this build:** the shader has not been compiled or drawn on a real GPU yet (the build machine has no display or OpenGL), and no visual look check or target-laptop frame-time measurement was done. If the scene looks wrong in Auto, switch Renderer to Classic (no shader) in Settings and report it.
 
             **Not in this build:** police, traffic collision with the player car, pedestrian collision with cars, more mission types, and traffic or pedestrian sounds.
 

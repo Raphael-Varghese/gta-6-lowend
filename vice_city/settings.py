@@ -33,6 +33,17 @@ RESOLUTION_OPTIONS = (
 FPS_CAP_OPTIONS = (0, 30, 60, 90, 120, 144)  # 0 means uncapped
 DRAW_DISTANCE_OPTIONS = (100.0, 150.0, 200.0, 250.0, 300.0)
 
+# Renderer modes. Auto uses the GLSL shader on OpenGL 2.1+ and classic lights otherwise.
+RENDERER_AUTO = "auto"
+RENDERER_SHADER = "shader"
+RENDERER_CLASSIC = "classic"
+RENDERER_MODES = (RENDERER_AUTO, RENDERER_SHADER, RENDERER_CLASSIC)
+RENDERER_LABELS = {
+    RENDERER_AUTO: "Auto",
+    RENDERER_SHADER: "Shader (GLSL)",
+    RENDERER_CLASSIC: "Classic (no shader)",
+}
+
 WIDTH_RANGE = (640, 7680)
 HEIGHT_RANGE = (480, 4320)
 FPS_CAP_RANGE = (24, 1000)  # 0 is also valid and means uncapped
@@ -50,6 +61,7 @@ class Settings:
     display_mode: str = DISPLAY_WINDOWED
     fps_cap: int = 0  # 0 means uncapped
     draw_distance: float = 200.0  # metres
+    renderer: str = RENDERER_AUTO  # auto, shader (GLSL), or classic (fixed-function)
     master_volume: float = 1.0  # 0..1
     music_volume: float = 0.7  # 0..1
     effects_volume: float = 0.8  # 0..1
@@ -60,6 +72,7 @@ class Settings:
         if fps_cap != 0:
             fps_cap = max(FPS_CAP_RANGE[0], fps_cap)
         mode = self.display_mode if self.display_mode in DISPLAY_MODES else DISPLAY_WINDOWED
+        renderer = self.renderer if self.renderer in RENDERER_MODES else RENDERER_AUTO
         return Settings(
             width=_as_int(self.width, 1280, *WIDTH_RANGE),
             height=_as_int(self.height, 720, *HEIGHT_RANGE),
@@ -68,6 +81,7 @@ class Settings:
             draw_distance=round(
                 _as_float(self.draw_distance, 200.0, *DRAW_DISTANCE_RANGE), 1
             ),
+            renderer=renderer,
             master_volume=round(_as_float(self.master_volume, 1.0, 0.0, 1.0), 2),
             music_volume=round(_as_float(self.music_volume, 0.7, 0.0, 1.0), 2),
             effects_volume=round(_as_float(self.effects_volume, 0.8, 0.0, 1.0), 2),

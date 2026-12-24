@@ -12,7 +12,7 @@ from dataclasses import fields, replace
 from pathlib import Path
 
 from direct.showbase.ShowBase import ShowBase
-from panda3d.core import ClockObject, WindowProperties, loadPrcFileData
+from panda3d.core import ClockObject, Vec3, WindowProperties, loadPrcFileData
 
 from . import APP_NAME, __version__
 from .audio.engine import (
@@ -61,16 +61,45 @@ from .pedestrians.system import (
     PedestrianSystem,
 )
 from .pedestrians.walker import HURRY_FACTOR, PAUSE, WALK
+from .pedestrians.anim import (
+    EFFORT_HURRY,
+    EFFORT_WALK,
+    advance_phase,
+    idle_pose,
+    pedestrian_pose,
+    stride_length,
+    walk_pose,
+)
+from .pedestrians.rig import PEDESTRIAN_BOXES, PART_NAMES as PEDESTRIAN_PART_NAMES
 from .records import MAX_SCORE, Records, load_records, records_path, save_records
+from .render import vehicle_mesh
+from .render.car_visual import CarVisual
 from .render.fps import FpsCounter, add_fps_task
 from .render.hud import Hud
+from .render.lighting import (
+    FOG_COLOR,
+    FRAGMENT_SHADER,
+    SHADER_DIR,
+    VERTEX_SHADER,
+    SceneRenderer,
+    detect_gl_version,
+    fog_range_for,
+    load_scene_shader,
+    node_uses_shader,
+    renderer_mode_for,
+)
 from .render.markers import MissionMarker
 from .render.minimap import MAP_HALF, MAP_RANGE, MAP_SCALE, TARGET_DOT
+from .render.models import build_traffic_car
 from .render.scene import build_test_scene, count_triangles
+from .render.sky import sky_triangles, sun_world_position
 from .settings import (
     DISPLAY_BORDERLESS,
     DISPLAY_FULLSCREEN,
     DISPLAY_WINDOWED,
+    RENDERER_AUTO,
+    RENDERER_CLASSIC,
+    RENDERER_SHADER,
     VOLUME_KEYS,
     Settings,
     load_settings,
@@ -110,6 +139,7 @@ from .traffic.road_graph import (
     right_of,
 )
 from .traffic.spawner import TrafficSystem
+from .traffic.vehicle_ai import TrafficCar
 from .world.city_generator import BLOCK_GAP, CITY_SEED, MAX_HEIGHT, generate_buildings
 from .world.streaming import StreamingWorld
 
@@ -143,9 +173,16 @@ class GameApp(ShowBase):
         self._fps_task = None
         self._accumulator = 0.0
         self.shell = Shell(PLAYING if start_in_game else MENU)
+        # Pick shader or classic mode before the scene is built; the sky turns the shader off on itself.
+        self.renderer = SceneRenderer(
+            self.render, self.settings.renderer, gl_version=detect_gl_version(self)
+        )
 
         self.car = BulletCar(self.render)
         self.scene = build_test_scene(self)
+        self.car_visual = CarVisual(
+            self.scene.car_model, wheel_radius=self.car.tuning.wheel_radius
+        )
         self.scene.car_model.reparentTo(self.car.chassis)
         self.scene.car_model.setPos(0.0, 0.0, -self.car.tuning.rest_height)
         self.streaming = StreamingWorld(
@@ -265,6 +302,12 @@ class GameApp(ShowBase):
 
     def _apply_draw_distance(self) -> None:
         self.streaming.view_distance = float(self.settings.draw_distance)
+        self.renderer.set_fog_range(self.settings.draw_distance)
+
+    def _apply_renderer(self) -> None:
+        """Re-apply the renderer setting (shader or classic) and keep the current fog range."""
+        self.renderer.set_requested(self.settings.renderer, detect_gl_version(self))
+        self.renderer.set_fog_range(self.settings.draw_distance)
 
     def _apply_audio_volumes(self) -> None:
         self.audio.apply_volumes(
@@ -284,6 +327,8 @@ class GameApp(ShowBase):
             self._apply_fps_cap()
         if "draw_distance" in changes:
             self._apply_draw_distance()
+        if "renderer" in changes:
+            self._apply_renderer()
         if any(key in changes for key in VOLUME_KEYS):
             self._apply_audio_volumes()
         if "draw_distance" in changes:
@@ -471,6 +516,8 @@ class GameApp(ShowBase):
 
         self.follow_camera.update(dt)
         state = self.car.get_state()
+        self.car_visual.update(dt, state.speed_ms, self.car.steer_angle)
+        self.renderer.update(self.cam.getPos(self.render))
         stats = self.streaming.update(state.position)
         self.traffic.update(dt, state.position, self.streaming.loaded_coords())
         self.pedestrians.update(
@@ -505,6 +552,7 @@ class GameApp(ShowBase):
 
     def _reset_car(self) -> None:
         self.car.reset()
+        self.car_visual.reset()
         self._accumulator = 0.0
         self.follow_camera.snap()
         self.audio.update_engine(0.0, 0.0, 0.0, self.car.tuning.max_speed_ms)
@@ -516,7 +564,8 @@ class GameApp(ShowBase):
     # -- checks and benchmark ---------------------------------------------
 
     def _run_self_test(self) -> None:
-        """Headless checks for the city, streaming, traffic, people, driving, and the shell."""
+        """Headless checks for rendering, models, animation, the city, driving, and the shell."""
+        self._run_render_self_test()
         self._run_procedural_self_test()
         self._run_streaming_self_test()
         self._run_long_drive_self_test()
@@ -526,6 +575,251 @@ class GameApp(ShowBase):
         self._run_shell_self_test()
         self._run_audio_hud_self_test()
         self._run_mission_self_test()
+
+    def _run_render_self_test(self) -> None:
+        """Check renderer choice, shader files, sky, classic fog, car model, and car animation."""
+        # 1) Renderer choice: auto uses the shader only on OpenGL 2.1 or newer.
+        cases = (
+            ((RENDERER_AUTO, 1, 4), RENDERER_CLASSIC),
+            ((RENDERER_AUTO, 2, 0), RENDERER_CLASSIC),
+            ((RENDERER_AUTO, 2, 1), RENDERER_SHADER),
+            ((RENDERER_AUTO, 3, 3), RENDERER_SHADER),
+            ((RENDERER_AUTO, 4, 6), RENDERER_SHADER),
+            ((RENDERER_AUTO, 0, 0), RENDERER_CLASSIC),
+            ((RENDERER_CLASSIC, 4, 6), RENDERER_CLASSIC),
+            ((RENDERER_SHADER, 2, 1), RENDERER_SHADER),
+            ((RENDERER_SHADER, 1, 5), RENDERER_CLASSIC),
+            ((RENDERER_SHADER, 0, 0), RENDERER_SHADER),
+            (("weird", 3, 3), RENDERER_SHADER),
+            (("weird", 1, 4), RENDERER_CLASSIC),
+        )
+        for (requested, major, minor), expected in cases:
+            got = renderer_mode_for(requested, major, minor)
+            if got != expected:
+                raise RuntimeError(
+                    f"Renderer choice for {requested!r} on GL {major}.{minor} is {got!r}, "
+                    f"expected {expected!r}"
+                )
+
+        # 2) Shader files: GLSL 1.20 (OpenGL 2.1), vertex colours only, no textures or PBR.
+        vert_path = SHADER_DIR / VERTEX_SHADER
+        frag_path = SHADER_DIR / FRAGMENT_SHADER
+        vert_text = vert_path.read_text(encoding="utf-8")
+        frag_text = frag_path.read_text(encoding="utf-8")
+        for token in (
+            "#version 120",
+            "p3d_ModelViewProjectionMatrix",
+            "p3d_ModelMatrix",
+            "p3d_Vertex",
+            "p3d_Normal",
+            "p3d_Color",
+            "p3d_ColorScale",
+        ):
+            if token not in vert_text:
+                raise RuntimeError(f"Vertex shader is missing {token}")
+        for token in (
+            "#version 120",
+            "uniform vec3 sun_dir",
+            "uniform vec3 sun_color",
+            "uniform vec3 ambient_color",
+            "uniform vec3 rim_color",
+            "uniform vec3 fog_color",
+            "uniform vec3 camera_pos",
+            "uniform float fog_near",
+            "uniform float fog_far",
+            "uniform float spec_strength",
+            "gl_FragColor",
+        ):
+            if token not in frag_text:
+                raise RuntimeError(f"Fragment shader is missing {token}")
+        for token in ("sampler", "p3d_Texture", "p3d_Material", "p3d_LightSource"):
+            if token in vert_text or token in frag_text:
+                raise RuntimeError(f"Scene shader should not need {token}")
+        shader = load_scene_shader()
+        if shader.getErrorFlag():
+            raise RuntimeError("The scene shader files did not load as a shader")
+        for paths in (
+            (vert_path.parent / "missing.vert.glsl", frag_path),
+            (vert_path, vert_path.parent / "missing.frag.glsl"),
+        ):
+            try:
+                load_scene_shader(*paths)
+            except FileNotFoundError:
+                pass
+            else:
+                raise RuntimeError("A missing shader file did not raise an error")
+
+        # 2b) Fallback: if a requested shader cannot load, the renderer drops to classic lights + fog.
+        probe_root = self.render.attachNewNode("render_fallback_probe")
+        try:
+            def broken_loader():
+                raise OSError("probe: missing shader")
+
+            broken = SceneRenderer(probe_root, RENDERER_SHADER, (3, 3), shader_loader=broken_loader)
+            if broken.mode != RENDERER_CLASSIC or not broken.fallback_reason:
+                raise RuntimeError(
+                    f"Broken shader did not fall back to classic: {broken.mode} {broken.fallback_reason!r}"
+                )
+            if broken.shader is not None or node_uses_shader(probe_root):
+                raise RuntimeError("Fallback renderer kept a shader object")
+            if probe_root.getFog() is None or broken.fog is None:
+                raise RuntimeError("Fallback renderer did not set classic fog")
+            probe_root.clearFog()
+        finally:
+            probe_root.removeNode()
+
+        # 3) No window (self-test): auto mode is classic with fixed-function fog and no shader.
+        r = self.renderer
+        if r.mode != RENDERER_CLASSIC or r.fallback_reason:
+            raise RuntimeError(f"Headless auto renderer is wrong: {r.mode} {r.fallback_reason!r}")
+        if node_uses_shader(self.scene.ground) or node_uses_shader(self.scene.car_model):
+            raise RuntimeError("Classic mode still draws scene objects with a shader")
+        if r.fog is None or self.render.getFog() is None:
+            raise RuntimeError("Classic mode has no scene fog")
+        if any(abs(a - b) > 1e-6 for a, b in zip(r.fog.getColor(), FOG_COLOR)):
+            raise RuntimeError("Classic fog color does not match the horizon color")
+        near, far = fog_range_for(self.settings.draw_distance)
+        if (
+            abs(r.fog.getLinearOnsetPoint()[1] - near) > 1e-4
+            or abs(r.fog.getLinearOpaquePoint()[1] - far) > 1e-4
+        ):
+            raise RuntimeError("Classic fog range does not follow the draw distance")
+        sky_tris = count_triangles(self.scene.sky)
+        if sky_tris != len(sky_triangles()) or sky_tris < 250:
+            raise RuntimeError(f"Sky mesh triangle count is wrong: {sky_tris}")
+        if node_uses_shader(self.scene.sky):
+            raise RuntimeError("The sky dome should never use the scene shader")
+        sun = sun_world_position(1000.0)
+        if not (100.0 < sun[2] < 500.0):
+            raise RuntimeError(f"Sun direction is not low in the sky: {sun}")
+
+        # 4) Shader mode without a window: shader goes on scene nodes, not on the sky; fog is off.
+        r.set_requested(RENDERER_SHADER, (0, 0))
+        if r.mode != RENDERER_SHADER or r.shader is None:
+            raise RuntimeError("Forcing shader mode did not load the scene shader")
+        if not node_uses_shader(self.scene.ground) or not node_uses_shader(self.scene.car_model):
+            raise RuntimeError("Shader mode did not reach the scene meshes")
+        if node_uses_shader(self.scene.sky):
+            raise RuntimeError("The sky dome received the scene shader")
+        if self.render.getFog() is not None:
+            raise RuntimeError("Fixed-function fog stayed on in shader mode")
+        r.set_fog_range(300.0)
+        if r.draw_distance != 300.0:
+            raise RuntimeError("Fog range was not updated in shader mode")
+        r.update((1.0, 2.0, 3.0))
+        for name in (
+            "camera_pos",
+            "sun_dir",
+            "sun_color",
+            "ambient_color",
+            "rim_color",
+            "fog_color",
+            "fog_near",
+            "fog_far",
+            "spec_strength",
+        ):
+            if self.render.getShaderInput(name) is None:
+                raise RuntimeError(f"Shader input {name} was not set")
+        # Back to the saved renderer setting for the remaining checks and the running game.
+        r.set_requested(self.settings.renderer, detect_gl_version(self))
+        r.set_fog_range(self.settings.draw_distance)
+        if r.mode != RENDERER_CLASSIC or node_uses_shader(self.scene.ground):
+            raise RuntimeError("Renderer did not return to classic mode after the shader check")
+        if self.render.getFog() is None:
+            raise RuntimeError("Classic fog did not come back after the shader check")
+
+        # 5) Player car model and animation.
+        car = self.scene.car_model
+        parts = vehicle_mesh.build_player_car_parts()
+        car_tris = count_triangles(car)
+        if car_tris != parts["triangles"] or car_tris < 1000:
+            raise RuntimeError(f"Car model has {car_tris} triangles, expected {parts['triangles']}")
+        if len(self.car_visual.wheels) != 4 or self.car_visual.body_pivot is None:
+            raise RuntimeError(
+                f"Car model nodes are incomplete: {sorted(self.car_visual.wheels)}"
+            )
+        for name, center in vehicle_mesh.PLAYER_WHEEL_CENTERS:
+            wheel = self.car_visual.wheels[name]
+            if (wheel.getPos() - Vec3(*center)).length() > 1e-4:
+                raise RuntimeError(f"Car wheel {name} is not at its hub center")
+        if abs(vehicle_mesh.PLAYER_WHEEL_CENTERS[0][1][2] - self.car.tuning.wheel_radius) > 1e-9:
+            raise RuntimeError("Car wheel centers do not sit on the ground")
+        cv = self.car_visual
+        cv.reset()
+        cv.update(0.1, 20.0, 0.4)
+        expected_steer = -math.degrees(0.4)
+        expected_spin = (-math.degrees(20.0 * 0.1 / self.car.tuning.wheel_radius)) % 360.0
+        if abs(cv.steering_deg - expected_steer) > 1e-6 or abs(cv.spin_deg - expected_spin) > 1e-6:
+            raise RuntimeError(
+                f"Car wheel animation values are wrong: steer {cv.steering_deg}, spin {cv.spin_deg}"
+            )
+        front = cv.wheels["Wheel_FR"]
+        rear = cv.wheels["Wheel_RR"]
+        if abs(front.getH() - expected_steer) > 1e-4 or abs(front.getP() - expected_spin) > 1e-4:
+            raise RuntimeError("Front wheel nodes did not steer and spin")
+        if abs(rear.getH()) > 1e-6 or abs(rear.getP() - expected_spin) > 1e-4:
+            raise RuntimeError("Rear wheel nodes did not spin without steering")
+        cv.update(0.1, 26.0, 0.4)
+        if not (cv.pitch_deg > 0.05 and cv.roll_deg < -0.05):
+            raise RuntimeError(
+                f"Car body did not pitch on acceleration or roll in a turn: "
+                f"{cv.pitch_deg}, {cv.roll_deg}"
+            )
+        if (
+            abs(cv.body_pivot.getP() - cv.pitch_deg) > 1e-4
+            or abs(cv.body_pivot.getR() - cv.roll_deg) > 1e-4
+        ):
+            raise RuntimeError("Body pivot did not follow the car body tilt")
+        cv.update(0.0, 0.0, 0.0)  # zero time must not divide by zero or change the spin
+        cv.reset()
+        if any(
+            abs(getattr(cv, key)) > 1e-9
+            for key in ("spin_deg", "steering_deg", "pitch_deg", "roll_deg")
+        ):
+            raise RuntimeError("Car visual reset did not clear the animation")
+        for wheel in cv.wheels.values():
+            if wheel.getHpr().length() > 1e-6:
+                raise RuntimeError("Car visual reset did not level the wheels")
+
+        # 6) Traffic car meshes: style triangle counts, two axles, bounds, and wheel spin.
+        style_tris = {}
+        for style in vehicle_mesh.TRAFFIC_STYLES:
+            sample = build_traffic_car(f"traffic_probe_{style}", (0.8, 0.35, 0.3, 1.0), style)
+            tris = count_triangles(sample)
+            expected = vehicle_mesh.traffic_triangles(style)
+            style_tris[style] = tris
+            if tris != expected or tris < 300:
+                raise RuntimeError(f"Traffic {style} has {tris} triangles, expected {expected}")
+            if sample.find("**/axle_front").isEmpty() or sample.find("**/axle_rear").isEmpty():
+                raise RuntimeError(f"Traffic {style} is missing its wheel axles")
+            low, high = sample.getTightBounds()
+            if abs(low[2]) > 0.05 or not (1.2 <= high[2] <= 2.2):
+                raise RuntimeError(
+                    f"Traffic {style} bounds are wrong: z {low[2]:.2f} to {high[2]:.2f}"
+                )
+            probe_car = TrafficCar(sample, (0, 0), (0, 1), 10.0, 12.0, random.Random(3))
+            if len(probe_car.axles) != 2:
+                raise RuntimeError(f"Traffic {style} did not find two spinning axles")
+            probe_car.wheel_spin = 0.0
+            probe_car.speed = 12.0
+            probe_car.advance(0.5)
+            expected_spin = (-math.degrees(12.0 * 0.5 / probe_car.wheel_radius)) % 360.0
+            if abs(probe_car.wheel_spin - expected_spin) > 1e-6:
+                raise RuntimeError(
+                    f"Traffic {style} wheel spin is {probe_car.wheel_spin}, expected {expected_spin}"
+                )
+            if abs(probe_car.axles[0].getP() - probe_car.wheel_spin) > 1e-4:
+                raise RuntimeError(f"Traffic {style} axles did not take the wheel spin")
+            sample.removeNode()
+        self._render_test_info = {
+            "shader_glsl": "120",
+            "sky_triangles": sky_tris,
+            "car_triangles": car_tris,
+            "car_nodes": 4,
+            "renderer_headless": r.mode,
+            "shader_fallback": RENDERER_CLASSIC,
+            "traffic_triangles": style_tris,
+        }
 
     def _run_procedural_self_test(self) -> None:
         """Check the seeded city generator: determinism, bounds, gaps, variety."""
@@ -878,6 +1172,34 @@ class GameApp(ShowBase):
             if moved < 15.0:
                 raise RuntimeError(f"Traffic car moved only {moved:.2f} m in 3 seconds")
 
+        # 3b) Meshes: sedan and van styles, two wheel axles per car, and spin with travel.
+        styles_seen = sorted({str(car.np.getPythonTag("style")) for car in traffic.cars})
+        for style in vehicle_mesh.TRAFFIC_STYLES:
+            sample = build_traffic_car(f"traffic_probe_{style}", (0.9, 0.4, 0.3, 1.0), style)
+            if count_triangles(sample) != vehicle_mesh.traffic_triangles(style):
+                raise RuntimeError(f"Traffic {style} triangle count is wrong")
+            sample.removeNode()
+        for car in traffic.cars:
+            if len(car.axles) != 2:
+                raise RuntimeError(
+                    f"A traffic car has {len(car.axles)} wheel axles, expected 2"
+                )
+            if str(car.np.getPythonTag("style")) not in vehicle_mesh.TRAFFIC_STYLES:
+                raise RuntimeError(
+                    f"Traffic car has an unknown style: {car.np.getPythonTag('style')!r}"
+                )
+        first_car = traffic.cars[0]
+        spin_before = first_car.wheel_spin
+        first_car.advance(0.5)
+        spin_after = first_car.wheel_spin
+        expected_spin = (
+            spin_before - math.degrees(first_car.speed * 0.5 / first_car.wheel_radius)
+        ) % 360.0
+        if abs((spin_after - expected_spin + 180.0) % 360.0 - 180.0) > 1e-4:
+            raise RuntimeError(f"Traffic wheel spin is {spin_after}, expected {expected_spin}")
+        if abs(first_car.axles[0].getP() - spin_after) > 1e-4:
+            raise RuntimeError("Traffic wheel axles did not follow the wheel spin")
+
         # 4) Jump 400 m ahead: cars left behind must be removed and new cars spawn nearby.
         far_focus = (0.0, focus[1] + 400.0)
         self.streaming.preload(far_focus)
@@ -907,6 +1229,9 @@ class GameApp(ShowBase):
             "min_moved_m_3s": round(min_moved, 2),
             "max_step_m": round(max_step, 3),
             "cars_after_jump": len(traffic.cars),
+            "styles": styles_seen,
+            "sedan_triangles": vehicle_mesh.traffic_triangles("sedan"),
+            "van_triangles": vehicle_mesh.traffic_triangles("van"),
             "max_update_ms": round(traffic.max_update_ms, 3),
         }
 
@@ -1046,12 +1371,61 @@ class GameApp(ShowBase):
             raise RuntimeError(
                 f"Pedestrian mesh has {triangles} triangles, expected {PEDESTRIAN_TRIANGLES}"
             )
+        for person in pedestrians.pedestrians:
+            if not person.rig.has_all_parts():
+                raise RuntimeError("A pedestrian rig is missing joint parts")
+            for part_name in PEDESTRIAN_PART_NAMES:
+                if person.np.find(f"**/{part_name}").isEmpty():
+                    raise RuntimeError(f"A pedestrian is missing the {part_name} part")
+
+        # 2b) Pose curves: legs and arms swing, knees bend on the forward swing, hurry is bigger.
+        a = walk_pose(0.0, EFFORT_WALK)
+        b = walk_pose(math.pi / 2.0, EFFORT_WALK)
+        if abs(a["thigh_l"]) > 1e-6 or a["shin_l"] > -1.0 or abs(a["shin_r"]) > 1e-6:
+            raise RuntimeError(f"Walk pose at phase 0 is wrong: {a}")
+        if b["thigh_l"] <= 10.0 or b["arm_l"] >= -5.0 or b["thigh_l"] * b["arm_l"] >= 0.0:
+            raise RuntimeError(f"Walk pose at phase pi/2 does not swing the left leg and arm opposite: {b}")
+        if b["thigh_r"] >= -10.0 or abs(b["shin_l"]) > 1e-6:
+            raise RuntimeError(f"Walk pose at phase pi/2 is wrong for the trailing leg: {b}")
+        calm = walk_pose(math.pi / 2.0, 0.0)
+        fast = walk_pose(math.pi / 2.0, 1.0)
+        if not (
+            fast["thigh_l"] > calm["thigh_l"]
+            and fast["arm_l"] < calm["arm_l"]
+            and fast["torso_pitch"] < calm["torso_pitch"]
+            and fast["fore_l"] > calm["fore_l"]
+        ):
+            raise RuntimeError(f"Hurry pose is not bigger than the calm walk: {calm} vs {fast}")
+        for phase in (0.3, 1.7, 4.2):
+            for effort in (0.0, 0.5, 1.0):
+                pose = walk_pose(phase, effort)
+                for key, value in pose.items():
+                    if not math.isfinite(value) or abs(value) > 80.0:
+                        raise RuntimeError(f"Walk pose {key} is out of range: {value}")
+        idle_a = idle_pose(0.0)
+        idle_b = idle_pose(2.5)
+        if abs(idle_a["thigh_l"]) > 5.0 or abs(idle_b["torso_yaw"] - idle_a["torso_yaw"]) < 0.5:
+            raise RuntimeError("Idle pose does not keep the legs calm and sway the torso")
+        if pedestrian_pose(1.0, EFFORT_WALK, 0.0, 1.0) != idle_pose(1.0):
+            raise RuntimeError("A fully idle blend did not give the idle pose")
+        if pedestrian_pose(1.0, EFFORT_WALK, 1.0, 1.0) != walk_pose(1.0, EFFORT_WALK):
+            raise RuntimeError("A fully walking blend did not give the walk pose")
+        if stride_length(EFFORT_HURRY) >= stride_length(EFFORT_WALK):
+            raise RuntimeError("Hurry stride is not shorter than the walk stride")
+        phase_after = advance_phase(0.0, 1.2, EFFORT_WALK, 1.0)
+        if phase_after <= 0.5:
+            raise RuntimeError(f"Walk phase did not advance for 1.2 m/s: {phase_after}")
+        if advance_phase(0.0, 1.9, EFFORT_HURRY, 0.5) <= advance_phase(
+            0.0, 1.2, EFFORT_WALK, 0.5
+        ):
+            raise RuntimeError("Hurrying does not step faster than walking")
 
         # 3) Walk for 3 seconds in 1/30 s steps with a wide loaded set.
         dt = 1.0 / 30.0
         wide_loaded = {(i, j) for i in range(-4, 5) for j in range(-4, 5)}
         start_pose = {person: (person.x, person.y) for person in pedestrians.pedestrians}
         max_step = 0.0
+        swing = {key: (float("inf"), float("-inf")) for key in ("thigh", "shin", "arm", "torso_z")}
         for _ in range(90):
             before = {person: (person.x, person.y) for person in pedestrians.pedestrians}
             pedestrians.update(dt, focus, wide_loaded, car_speed=0.0)
@@ -1068,6 +1442,26 @@ class GameApp(ShowBase):
                     raise RuntimeError(
                         f"Pedestrian left the sidewalk at ({person.x:.2f}, {person.y:.2f})"
                     )
+                rig = person.rig
+                for key, value in (
+                    ("thigh", rig.thigh_l.getP()),
+                    ("shin", rig.shin_l.getP()),
+                    ("arm", rig.arm_l.getP()),
+                    ("torso_z", rig.torso.getZ()),
+                ):
+                    low, high = swing[key]
+                    if value < low:
+                        swing[key] = (value, high)
+                    elif value > high:
+                        swing[key] = (low, value)
+        swing_range = {key: swing[key][1] - swing[key][0] for key in swing}
+        if not (
+            swing_range["thigh"] > 30.0
+            and swing_range["shin"] > 25.0
+            and swing_range["arm"] > 15.0
+            and swing_range["torso_z"] > 0.01
+        ):
+            raise RuntimeError(f"Pedestrian walk animation range is too small: {swing_range}")
         if set(pedestrians.pedestrians) != set(start_pose):
             raise RuntimeError("Pedestrians were removed during the short move check")
         step_limit = PEDESTRIAN_MAX_SPEED * dt + 0.02
@@ -1125,6 +1519,40 @@ class GameApp(ShowBase):
         if person.hurry:
             raise RuntimeError("A pedestrian hurried with a stopped car nearby")
 
+        # 4b) Standing still: the figure blends to the idle pose, sways slowly, and stays put.
+        idle_person = pedestrians.pedestrians[0]
+        idle_person.state = PAUSE
+        idle_person.pause_left = 6.0
+        idle_x, idle_y = idle_person.x, idle_person.y
+        for _ in range(6):
+            pedestrians.update(0.4, focus, wide_loaded, car_speed=0.0)
+        yaw_a = idle_person.rig.torso.getH()
+        for _ in range(6):
+            pedestrians.update(0.4, focus, wide_loaded, car_speed=0.0)
+        yaw_b = idle_person.rig.torso.getH()
+        idle_sway = abs(yaw_b - yaw_a)
+        if (
+            idle_person.state != PAUSE
+            or abs(idle_person.x - idle_x) > 1e-9
+            or abs(idle_person.y - idle_y) > 1e-9
+        ):
+            raise RuntimeError("A standing pedestrian moved while paused for the idle pose")
+        if (
+            idle_sway < 0.2
+            or abs(idle_person.rig.thigh_l.getP()) > 5.0
+            or abs(idle_person.rig.shin_r.getP()) > 5.0
+        ):
+            raise RuntimeError(
+                f"Idle pose is wrong: sway {idle_sway:.2f} deg, "
+                f"thigh {idle_person.rig.thigh_l.getP():.2f}, shin {idle_person.rig.shin_r.getP():.2f}"
+            )
+        if idle_person.blend > 0.01:
+            raise RuntimeError(f"Idle pose blend did not settle: {idle_person.blend:.3f}")
+        idle_person.pause_left = 0.0
+        pedestrians.update(0.05, focus, wide_loaded, car_speed=0.0)
+        if idle_person.state != WALK:
+            raise RuntimeError("A pedestrian did not walk again after the idle pose check")
+
         # 5) Jump 400 m ahead: people behind are removed and new ones spawn nearby.
         far_focus = (0.0, focus[1] + 400.0)
         self.streaming.preload(far_focus)
@@ -1157,6 +1585,13 @@ class GameApp(ShowBase):
             "loop_length_m": round(LOOP_LENGTH, 2),
             "pedestrians_at_spawn": len(start_pose),
             "mesh_triangles": triangles,
+            "mesh_boxes": PEDESTRIAN_BOXES,
+            "rig_parts": len(PEDESTRIAN_PART_NAMES),
+            "thigh_swing_deg": round(swing_range["thigh"], 1),
+            "knee_swing_deg": round(swing_range["shin"], 1),
+            "arm_swing_deg": round(swing_range["arm"], 1),
+            "torso_bob_m": round(swing_range["torso_z"], 4),
+            "idle_sway_deg": round(idle_sway, 2),
             "movers_m_3s": movers,
             "max_step_m": round(max_step, 3),
             "hurry_step_m": round(hurry_step, 3),
@@ -1475,6 +1910,7 @@ class GameApp(ShowBase):
                 display_mode=DISPLAY_BORDERLESS,
                 fps_cap=60,
                 draw_distance=250.0,
+                renderer=RENDERER_SHADER,
                 master_volume=0.6,
                 music_volume=0.4,
                 effects_volume=0.8,
@@ -1494,6 +1930,7 @@ class GameApp(ShowBase):
                         "display_mode": "weird",
                         "fps_cap": -5,
                         "draw_distance": 9999,
+                        "renderer": "weird",
                         "master_volume": 4.0,
                         "music_volume": -2.0,
                         "effects_volume": "loud",
@@ -1509,6 +1946,7 @@ class GameApp(ShowBase):
                 or bad.display_mode != DISPLAY_WINDOWED
                 or bad.fps_cap != 0
                 or bad.draw_distance != 300.0
+                or bad.renderer != RENDERER_AUTO
                 or bad.master_volume != 1.0
                 or bad.music_volume != 0.0
                 or bad.effects_volume != 0.8
@@ -1531,6 +1969,7 @@ class GameApp(ShowBase):
                 or old.height != 720
                 or old.fps_cap != 30
                 or old.draw_distance != 200.0
+                or old.renderer != RENDERER_AUTO
                 or old.master_volume != 1.0
                 or old.music_volume != 0.7
                 or old.effects_volume != 0.8
@@ -1672,6 +2111,35 @@ class GameApp(ShowBase):
                 ui_text("draw_distance", "200 m")
                 saved({"draw_distance": 200.0})
 
+                # Renderer: Auto -> Shader (GLSL) -> Classic (no shader) -> Auto, applied at once.
+                press("arrow_down")
+                ui_text("renderer", "Auto")
+                press("arrow_right")
+                if self.settings.renderer != RENDERER_SHADER:
+                    raise RuntimeError("Renderer did not change to the shader mode")
+                ui_text("renderer", "Shader (GLSL)")
+                saved({"renderer": RENDERER_SHADER})
+                if self.renderer.mode != RENDERER_SHADER or not node_uses_shader(self.scene.ground):
+                    raise RuntimeError("The shader renderer setting did not apply to the scene")
+                if self.render.getFog() is not None or node_uses_shader(self.scene.sky):
+                    raise RuntimeError("Shader mode kept fog or put a shader on the sky")
+                press("arrow_right")
+                if self.settings.renderer != RENDERER_CLASSIC:
+                    raise RuntimeError("Renderer did not change to classic mode")
+                ui_text("renderer", "Classic (no shader)")
+                saved({"renderer": RENDERER_CLASSIC})
+                if self.renderer.mode != RENDERER_CLASSIC or node_uses_shader(self.scene.ground):
+                    raise RuntimeError("The classic renderer setting did not clear the shader")
+                if self.render.getFog() is None or self.renderer.fog is None:
+                    raise RuntimeError("The classic renderer setting did not restore fog")
+                press("arrow_right")
+                if self.settings.renderer != RENDERER_AUTO:
+                    raise RuntimeError("Renderer did not wrap back to Auto")
+                ui_text("renderer", "Auto")
+                saved({"renderer": RENDERER_AUTO})
+                if self.renderer.mode != RENDERER_CLASSIC:
+                    raise RuntimeError("Auto renderer should be classic without a window")
+
                 # Master, music, and effects volumes change real audio gains and save.
                 press("arrow_down")
                 press("arrow_left")
@@ -1764,6 +2232,7 @@ class GameApp(ShowBase):
                 self._apply_draw_distance()
                 self._apply_audio_volumes()
                 self._apply_fps_cap()
+                self._apply_renderer()
                 self.streaming.preload(self.car.get_state().position)
                 self.traffic.preload(
                     self.car.get_state().position, self.streaming.loaded_coords()
@@ -1776,7 +2245,7 @@ class GameApp(ShowBase):
         self._shell_test_info = {
             "settings_fields_round_tripped": len(fields(Settings)),
             "display_modes_checked": 3,
-            "settings_rows_checked": 7,
+            "settings_rows_checked": 8,
             "shell_states_checked": 4,
             "audio_sounds_loaded": self.audio.loaded,
         }
@@ -2501,6 +2970,9 @@ class GameApp(ShowBase):
             "min_frame_ms": round(min(ms), 3),
             "max_frame_ms": round(max(ms), 3),
             "avg_fps": round(1000.0 / statistics.fmean(ms), 1),
+            "renderer": self.renderer.mode,
+            "renderer_requested": self.settings.renderer,
+            "gl_version": list(self.renderer.gl_version),
             "scene_triangles": self.scene.triangles,
             "chunks_loaded": self.streaming.stats.loaded,
             "buildings_loaded": self.streaming.stats.buildings,

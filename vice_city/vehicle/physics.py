@@ -102,6 +102,11 @@ class BulletCar:
                 self.tuning.front_friction_slip if is_front else self.tuning.rear_friction_slip
             )
 
+    @property
+    def steer_angle(self) -> float:
+        """Current steering angle in radians; positive means steering right."""
+        return self._steer_angle
+
     def get_state(self) -> CarState:
         """Return the current position, forward direction, and signed speed."""
         forward = self.chassis.getQuat(self.chassis.getParent()).getForward()

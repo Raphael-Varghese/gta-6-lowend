@@ -1,4 +1,4 @@
-"""Traffic manager: build low-poly traffic cars, spawn them near the player, remove them far away.
+"""Traffic manager: build detailed traffic cars, spawn them near the player, remove them far away.
 
 - Cars spawn on right-hand lanes of roads in loaded chunks, at 55 to 130 m
   from the player, with at least 16 m between cars.
@@ -18,7 +18,8 @@ from dataclasses import dataclass
 
 from panda3d.core import NodePath
 
-from ..render.shapes import make_boxes
+from ..render.models import build_traffic_car
+from ..render.vehicle_mesh import TRAFFIC_STYLES
 from .road_graph import (
     DIRECTIONS,
     STRAIGHT_LENGTH,
@@ -55,12 +56,6 @@ TRAFFIC_COLORS = (
     (0.80, 0.16, 0.20, 1.0),  # red
     (0.28, 0.78, 0.82, 1.0),  # teal
 )
-GLASS_COLOR = (0.12, 0.18, 0.26, 1.0)
-TIRE_COLOR = (0.04, 0.04, 0.05, 1.0)
-HEADLIGHT_COLOR = (1.0, 0.95, 0.72, 1.0)
-TAILLIGHT_COLOR = (0.90, 0.10, 0.12, 1.0)
-
-
 @dataclass
 class TrafficStats:
     """Counters from the last traffic update."""
@@ -68,27 +63,6 @@ class TrafficStats:
     cars: int = 0
     spawned: int = 0  # total since the system was created
     removed: int = 0  # total since the system was created
-
-
-def build_traffic_car(name: str, body_color) -> NodePath:
-    """Return one traffic car mesh in local space: +Y forward, wheels on z = 0."""
-    boxes = [
-        # Body, cabin, and a dark window band around the cabin.
-        ((1.78, 4.0, 0.52), body_color, (0.0, 0.0, 0.60)),
-        ((1.50, 1.85, 0.40), body_color, (0.0, -0.20, 1.06)),
-        ((1.53, 1.88, 0.22), GLASS_COLOR, (0.0, -0.20, 1.09)),
-        # Four wheels.
-        ((0.22, 0.64, 0.62), TIRE_COLOR, (0.86, 1.25, 0.31)),
-        ((0.22, 0.64, 0.62), TIRE_COLOR, (-0.86, 1.25, 0.31)),
-        ((0.22, 0.64, 0.62), TIRE_COLOR, (0.86, -1.25, 0.31)),
-        ((0.22, 0.64, 0.62), TIRE_COLOR, (-0.86, -1.25, 0.31)),
-        # Headlights at the front (+Y) and taillights at the back (-Y).
-        ((0.32, 0.06, 0.12), HEADLIGHT_COLOR, (0.55, 2.02, 0.68)),
-        ((0.32, 0.06, 0.12), HEADLIGHT_COLOR, (-0.55, 2.02, 0.68)),
-        ((0.34, 0.06, 0.12), TAILLIGHT_COLOR, (0.55, -2.02, 0.68)),
-        ((0.34, 0.06, 0.12), TAILLIGHT_COLOR, (-0.55, -2.02, 0.68)),
-    ]
-    return make_boxes(name, boxes)
 
 
 class TrafficSystem:
@@ -260,9 +234,10 @@ class TrafficSystem:
                 continue
 
             color = TRAFFIC_COLORS[self._rng.randrange(len(TRAFFIC_COLORS))]
+            style = self._rng.choice(TRAFFIC_STYLES)
             name = f"traffic_car_{self._next_car_id}"
             self._next_car_id += 1
-            np = build_traffic_car(name, color)
+            np = build_traffic_car(name, color, style)
             np.reparentTo(self.root)
             cruise_speed = self._rng.uniform(self.min_speed, self.max_speed)
             car_rng = random.Random(self._rng.getrandbits(64))
