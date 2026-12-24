@@ -167,4 +167,46 @@ of its centre (limit 0.25).
 
 ## Windows build check (GitHub Actions, v1.3.0)
 
-Filled in after the workflow run.
+Run [51640522045](https://github.com/Raphael-Varghese/gta-6-lowend/actions/runs/51640522045),
+commit `35fecaf`, on `windows-latest` with Python 3.12 and Panda3D 1.10.16. All
+steps passed; the job ran from 18:06:45 to 18:08:45 UTC (2 min 0 s).
+
+| Step | Time (UTC) | Duration | Result |
+| --- | --- | --- | --- |
+| Self-test with Python (no window) | 18:07:17 – 18:07:24 | 7 s | passed |
+| Build EXE (`pyinstaller --clean --noconfirm GTA6LowEnd.spec`) | 18:07:24 – 18:08:08 | 44 s | passed |
+| Smoke test EXE (`GTA6LowEnd.exe --self-test`) | 18:08:08 – 18:08:19 | 11 s | passed, exit 0 |
+| Create GitHub Release | 18:08:19 – 18:08:41 | 22 s | passed |
+
+- Release: <https://github.com/Raphael-Varghese/gta-6-lowend/releases/tag/v1.3.0>,
+  name "v1.3.0 - Release 1.3: Loading Screen and Interface Redesign",
+  tag `v1.3.0` on commit `35fecaf`, draft false, prerelease false.
+- Asset `GTA6LowEnd.exe` is attached and is rebuilt on every push to `main`
+  (documentation commits too), so its byte size and SHA-256 change a little
+  between rebuilds. First passing build (run 51640522045): 64,404,137 bytes,
+  SHA-256
+  `03a7b9b7637bba34cdc473aa9bacd42a7f94c47441a30bcb43477d7a04ce6b06`; a
+  range request on the download URL answered HTTP 206 with
+  `bytes 0-99/64404137`.
+- What the EXE smoke test proves: the frozen single-file EXE runs the full
+  self-test, including the new loading-screen probe, the flat-relief check on
+  220 visible frame states, the menu and HUD fit checks, and the 10.8 km LOD
+  drive, in 11 s. No Python modules or data files are missing from the package.
+- Local Linux note: one of five self-test runs during this stage hit the old
+  streaming timing check (21.7 ms against a 16.7 ms limit) on the shared build
+  VM; the other runs passed at 3.4 to 11.9 ms, and both Windows runs passed.
+  The timing check itself was not changed.
+
+### Still not verified after the Windows run
+
+- No window was opened on a real GPU here or on the Windows runner, so the
+  loading screen, the dimmed menus with pill buttons, the HUD panels, the
+  controls strip, and the now-visible minimap have not been seen on screen.
+- No frame-time or memory measurement on the target laptop. Next checks on a
+  real machine: run `GTA6LowEnd.exe --benchmark 30` and compare `avg_fps`,
+  `avg_frame_ms`, and `max_frame_ms` in `benchmark.json`.
+- First manual test on a real machine: start the EXE and watch the loading
+  screen (title, bar, stages, tips, then main menu); open Settings and check
+  all 10 rows and the value pills; press Play and check the four HUD panels,
+  the controls strip, and the minimap; press Esc, open Settings from pause,
+  and return to the main menu.
