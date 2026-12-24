@@ -224,4 +224,41 @@ older gets `graphics_detail: medium` by default. The row layout was tightened
 
 ## Windows build check (GitHub Actions, v1.2.0)
 
-Filled in after the workflow run.
+Run [51635646013](https://github.com/Raphael-Varghese/gta-6-lowend/actions/runs/51635646013),
+commit `6478e77`, on `windows-latest` with Python 3.12 and Panda3D 1.10.16. All
+steps passed; the job ran from 17:35:19 to 17:37:02 UTC (1 min 43 s).
+
+| Step | Time (UTC) | Duration | Result |
+| --- | --- | --- | --- |
+| Self-test with Python (no window) | 17:35:47 – 17:35:55 | 8 s | passed |
+| Build EXE (`pyinstaller --clean --noconfirm GTA6LowEnd.spec`) | 17:35:55 – 17:36:40 | 45 s | passed |
+| Smoke test EXE (`GTA6LowEnd.exe --self-test`) | 17:36:40 – 17:36:51 | 11 s | passed, exit 0 |
+| Create GitHub Release | 17:36:51 – 17:36:58 | 7 s | passed |
+
+- Release: <https://github.com/Raphael-Varghese/gta-6-lowend/releases/tag/v1.2.0>,
+  name "v1.2.0 - Release 1.2: Open World LOD, Graphics Detail, and More Cars",
+  tag `v1.2.0` on commit `6478e77`, draft false, prerelease false.
+- Asset `GTA6LowEnd.exe` is attached to the release and is rebuilt on every
+  push to `main` (documentation commits too), so its byte size and SHA-256
+  change a little between rebuilds. First passing build (run 51635646013):
+  64,387,287 bytes, SHA-256
+  `9b4d23528a5e4e8e4ef44770f71db97048da3350b1f8a9892f772bbd7c054dba`; a range
+  request on the download URL answered HTTP 206 with `bytes 0-99/64387287`.
+- What the EXE smoke test proves: the frozen single-file EXE runs the full
+  self-test, including the new LOD checks (49-tile ring, hand-off, distance
+  cull fill) and the 10.8 km drive with the LOD ring, in 11 s. No Python
+  modules or data files are missing from the package.
+
+### Still not verified after the Windows run
+
+- No real GPU compile or draw, and no visual look check: both Windows runs
+  were windowless. The far skyline, the fog blend, the LOD hand-off, the new
+  car bodies, and the enlarged settings screen have not been seen on screen.
+- No frame-time or memory measurement on the target laptop. Draw calls rise
+  with Graphics detail (40, 112, or 216 extra tiles). Next checks on a real
+  machine: run `GTA6LowEnd.exe --benchmark 30` once for Low, Medium, High, and
+  Ultra, and compare `avg_fps`, `avg_frame_ms`, `max_frame_ms`, `lod_chunks`,
+  `lod_visible`, and `fog_far` in `benchmark.json`. If Ultra is too slow on
+  integrated graphics, use Medium (default) or Low.
+- AI/neural rendering is not in the build, and 500 real car models are not in
+  the build (see sections 2 and 5).
