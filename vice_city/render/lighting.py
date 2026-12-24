@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from panda3d.core import Fog, NodePath, Shader, Vec3
+from panda3d.core import Filename, Fog, NodePath, Shader, Vec3
 
 from ..paths import project_root
 from ..settings import (
@@ -91,7 +91,18 @@ def load_scene_shader(
         raise FileNotFoundError(f"Missing shader file: {vertex}")
     if not fragment.is_file():
         raise FileNotFoundError(f"Missing shader file: {fragment}")
-    return Shader.load(Shader.SL_GLSL, str(vertex), str(fragment))
+    # Filename.fromOsSpecific is needed for Windows drive paths ("D:\\..."); a raw
+    # string makes Panda's shader loader fail to find the file on Windows.
+    shader = Shader.load(
+        Shader.SL_GLSL,
+        Filename.fromOsSpecific(str(vertex.resolve())),
+        Filename.fromOsSpecific(str(fragment.resolve())),
+    )
+    if shader is None:
+        raise RuntimeError(f"Could not load scene shader files: {vertex.name}, {fragment.name}")
+    if shader.getErrorFlag():
+        raise RuntimeError(f"Scene shader reported an error: {vertex.name}, {fragment.name}")
+    return shader
 
 
 def detect_gl_version(showbase) -> tuple[int, int]:
