@@ -204,4 +204,57 @@ person, not more geometry.
 
 ## Windows build check (GitHub Actions, v1.1.0)
 
-Filled in after the workflow run.
+Run [51630106058](https://github.com/Raphael-Varghese/gta-6-lowend/actions/runs/51630106058),
+commit `410227d`, on `windows-latest` with Python 3.12 and Panda3D 1.10.16. All
+steps passed; the job ran from 17:00:52 to 17:02:47 UTC (1 min 55 s).
+
+| Step | Time (UTC) | Duration | Result |
+| --- | --- | --- | --- |
+| Self-test with Python (no window) | 17:01:29 – 17:01:37 | 8 s | passed |
+| Build EXE (`pyinstaller --clean --noconfirm GTA6LowEnd.spec`) | 17:01:37 – 17:02:25 | 48 s | passed |
+| Smoke test EXE (`GTA6LowEnd.exe --self-test`) | 17:02:25 – 17:02:36 | 11 s | passed, exit 0 |
+| Create GitHub Release | 17:02:36 – 17:02:44 | 8 s | passed |
+
+- Release: <https://github.com/Raphael-Varghese/gta-6-lowend/releases/tag/v1.1.0>,
+  name "v1.1.0 - Release 1.1: Shaders, Models, and Animation", tag `v1.1.0` on
+  commit `410227d`, draft false, prerelease false.
+- Asset `GTA6LowEnd.exe`: 64,372,157 bytes, SHA-256
+  `0b6039c56d3dad0b899df8f4747412264ec091470961c6ea137c6f635ec96b56`. A range
+  request from the download URL answered HTTP 206 with `bytes 0-1/64372157`.
+- What the EXE smoke test proves: the shaders are inside the single-file EXE,
+  the frozen app finds them through `sys._MEIPASS` and
+  `Filename.fromOsSpecific`, and Panda3D loads the GLSL text as a shader on
+  Windows without a window. It does not prove that a GPU driver compiles the
+  shader; that is the first thing to check in a real window on the target
+  laptop.
+
+### First Windows build failure and fix
+
+The first run for 1.1.0 (51629302725, commit `14903ac`) failed in the Python
+self-test step. Logs needed admin access, so the workflow self-test and EXE
+smoke-test steps now print the last 30 lines of output as a check annotation
+when they fail. The annotation showed:
+
+```text
+:shader(error): Could not find shader file: D:\a\gta-6-lowend\...\tint.vert.glsl
+AttributeError: 'NoneType' object has no attribute 'getErrorFlag'
+```
+
+Panda3D's `Shader.load` did not accept the raw Windows drive path string and
+returned `None` instead of raising. Fix in `vice_city/render/lighting.py`:
+`load_scene_shader` now passes `Filename.fromOsSpecific(str(path.resolve()))`
+for both files, and raises `RuntimeError` when `Shader.load` returns `None`
+or the shader has its error flag set. `SceneRenderer` catches that error and
+falls back to classic mode. Linux self-test still passes after the fix, and
+the Windows run above passed all steps.
+
+### Still not verified after the Windows run
+
+- No real GPU compile or draw: both Windows runs were windowless. GLSL 120
+  compile on Intel, AMD, or NVIDIA drivers, the look of the shader, the sky,
+  the car, the people, and the animations in a window are all unchecked.
+- No frame-time or memory measurement on the target laptop.
+- Next checks on a real machine: run `GTA6LowEnd.exe`, look at Auto (Shader)
+  and Classic (no shader), then run `GTA6LowEnd.exe --benchmark 30` in both
+  modes and compare `avg_fps`, `avg_frame_ms`, `median_frame_ms`,
+  `max_frame_ms`, and `renderer` in `benchmark.json`.
