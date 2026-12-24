@@ -19,7 +19,7 @@ from dataclasses import dataclass
 from panda3d.core import NodePath
 
 from ..render.models import build_traffic_car
-from ..render.vehicle_mesh import TRAFFIC_STYLES
+from ..render.vehicle_mesh import TRAFFIC_STYLES  # 6 body styles, built from stacked lofts
 from .road_graph import (
     DIRECTIONS,
     STRAIGHT_LENGTH,
@@ -55,6 +55,10 @@ TRAFFIC_COLORS = (
     (0.65, 0.35, 0.80, 1.0),  # purple
     (0.80, 0.16, 0.20, 1.0),  # red
     (0.28, 0.78, 0.82, 1.0),  # teal
+    (0.74, 0.76, 0.80, 1.0),  # silver
+    (0.15, 0.16, 0.20, 1.0),  # black
+    (0.50, 0.70, 0.92, 1.0),  # sky blue
+    (0.46, 0.12, 0.20, 1.0),  # burgundy
 )
 @dataclass
 class TrafficStats:

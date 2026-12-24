@@ -17,9 +17,10 @@ These are not files under `assets/`, but are built at run time by this project's
 
 - Scene shaders: `vice_city/render/shaders/tint.vert.glsl` and `tint.frag.glsl`. GLSL 1.20, written by this project, vertex colours only, no textures or PBR inputs. Copied into the EXE by `GTA6LowEnd.spec`.
 - Sky dome: 288-triangle gradient dome, cloud streaks, and sun disc in `vice_city/render/sky.py`, built with `make_gradient_triangles` in `vice_city/render/shapes.py`.
-- Flat ground: one colored box in `vice_city/render/scene.py`.
+- Flat ground: one colored box in `vice_city/render/scene.py` (8 km square under the 3x3 detailed chunks and the distant LOD ring).
 - City blocks: colored boxes built at run time with `make_boxes` in `vice_city/render/shapes.py`.
-- Traffic cars: sedan (722 triangles) and van (740 triangles) meshes built from pure triangle data in `vice_city/render/vehicle_mesh.py` and turned into scene nodes in `vice_city/render/models.py`. Eight paint colours are listed in `vice_city/traffic/spawner.py`.
+- Traffic cars: six body styles (sedan 722 triangles, hatchback 740, van 740, pickup 766, SUV 776, sports 872) built from pure triangle data in `vice_city/render/vehicle_mesh.py` and turned into scene nodes in `vice_city/render/models.py`. Twelve paint colours (72 combinations) are listed in `vice_city/traffic/spawner.py`.
+- Distant LOD tiles: one light mesh per 100 m chunk (road strips, a block pad, and one flat box per building or plaza; 84 to 120 triangles) built from `vice_city/world/lod.py` with `make_boxes`. No textures, no colliders.
 - Pedestrians: articulated 9-part figures (17 boxes, 204 triangles) built with `make_boxes` in `vice_city/pedestrians/rig.py`; colors are in `vice_city/pedestrians/system.py`; walk, hurry, and idle pose curves are in `vice_city/pedestrians/anim.py`.
 - Minimap: DirectGUI frames and an on-screen "N" text in `vice_city/render/minimap.py`.
 - Mission marker: a dotted ring and a floating beacon built with `make_boxes` in `vice_city/render/markers.py`.

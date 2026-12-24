@@ -33,6 +33,31 @@ RESOLUTION_OPTIONS = (
 FPS_CAP_OPTIONS = (0, 30, 60, 90, 120, 144)  # 0 means uncapped
 DRAW_DISTANCE_OPTIONS = (100.0, 150.0, 200.0, 250.0, 300.0)
 
+# Graphics detail: controls the distant LOD ring (Distant Horizons style) and fog distance.
+GRAPHICS_LOW = "low"
+GRAPHICS_MEDIUM = "medium"
+GRAPHICS_HIGH = "high"
+GRAPHICS_ULTRA = "ultra"
+GRAPHICS_DETAIL_MODES = (GRAPHICS_LOW, GRAPHICS_MEDIUM, GRAPHICS_HIGH, GRAPHICS_ULTRA)
+GRAPHICS_DETAIL_LABELS = {
+    GRAPHICS_LOW: "Low",
+    GRAPHICS_MEDIUM: "Medium",
+    GRAPHICS_HIGH: "High",
+    GRAPHICS_ULTRA: "Ultra",
+}
+# LOD ring radius in 100 m chunks for each detail level (0 = LOD ring off).
+GRAPHICS_DETAIL_LOD_RADIUS = {
+    GRAPHICS_LOW: 0,
+    GRAPHICS_MEDIUM: 3,
+    GRAPHICS_HIGH: 5,
+    GRAPHICS_ULTRA: 7,
+}
+
+
+def lod_radius_for(detail: str) -> int:
+    """Return the LOD ring radius in chunks for a graphics detail level."""
+    return GRAPHICS_DETAIL_LOD_RADIUS.get(detail, GRAPHICS_DETAIL_LOD_RADIUS[GRAPHICS_MEDIUM])
+
 # Renderer modes. Auto uses the GLSL shader on OpenGL 2.1+ and classic lights otherwise.
 RENDERER_AUTO = "auto"
 RENDERER_SHADER = "shader"
@@ -61,6 +86,7 @@ class Settings:
     display_mode: str = DISPLAY_WINDOWED
     fps_cap: int = 0  # 0 means uncapped
     draw_distance: float = 200.0  # metres
+    graphics_detail: str = GRAPHICS_MEDIUM  # low, medium, high, or ultra (LOD ring and fog)
     renderer: str = RENDERER_AUTO  # auto, shader (GLSL), or classic (fixed-function)
     master_volume: float = 1.0  # 0..1
     music_volume: float = 0.7  # 0..1
@@ -72,6 +98,7 @@ class Settings:
         if fps_cap != 0:
             fps_cap = max(FPS_CAP_RANGE[0], fps_cap)
         mode = self.display_mode if self.display_mode in DISPLAY_MODES else DISPLAY_WINDOWED
+        detail = self.graphics_detail if self.graphics_detail in GRAPHICS_DETAIL_MODES else GRAPHICS_MEDIUM
         renderer = self.renderer if self.renderer in RENDERER_MODES else RENDERER_AUTO
         return Settings(
             width=_as_int(self.width, 1280, *WIDTH_RANGE),
@@ -81,6 +108,7 @@ class Settings:
             draw_distance=round(
                 _as_float(self.draw_distance, 200.0, *DRAW_DISTANCE_RANGE), 1
             ),
+            graphics_detail=detail,
             renderer=renderer,
             master_volume=round(_as_float(self.master_volume, 1.0, 0.0, 1.0), 2),
             music_volume=round(_as_float(self.music_volume, 0.7, 0.0, 1.0), 2),

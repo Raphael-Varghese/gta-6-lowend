@@ -149,9 +149,10 @@ class Hud:
 
 
     def set_world_stats(self, stats) -> None:
-        """Show chunk streaming counts and the car's current chunk."""
+        """Show chunk streaming counts, LOD tiles, and the car's current chunk."""
         ci, cj = stats.center_chunk
         self.world_text.setText(
             f"Chunks: {stats.loaded} ({stats.near} near / {stats.far} far, "
-            f"{stats.hidden} culled)   Buildings: {stats.buildings}   chunk ({ci}, {cj})"
+            f"{stats.hidden} culled)   LOD: {stats.lod_visible} tiles   "
+            f"Buildings: {stats.buildings}   chunk ({ci}, {cj})"
         )

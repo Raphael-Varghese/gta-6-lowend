@@ -87,36 +87,37 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Release 1.1: Shaders, Models, and Animation"
+          name: "v${{ steps.version.outputs.version }} - Release 1.2: Open World LOD, Graphics Detail, and More Cars"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Version 1.1.0 focuses on rendering, GPU work, models, and animation. It keeps everything from 1.0.0 and needs no PBR, no textures, and no normal maps to draw the world.
+            Version 1.2.0 extends the open world with a Distant Horizons style LOD ring, a Graphics detail setting, and more traffic car styles. It needs no PBR, no textures, and no normal maps.
 
-            **Renderer with a classic fallback**
-            - New Renderer setting: Auto, Shader (GLSL), or Classic (no shader). Auto uses the GLSL 1.20 scene shader on OpenGL 2.1 or newer and fixed-function lights on older drivers.
-            - The shader does wrapped sunset sun light, sky-tinted ambient, a soft specular, a pink rim glow, and distance fog that blends into the horizon. If the shader files cannot load, the game drops to classic mode and keeps running.
-            - Classic mode uses the same palette with fixed-function ambient and directional lights and built-in fog. Fog now follows the draw distance (starts at 35%, full at 100%).
-            - New sky: one 288-triangle mesh with a sunset gradient dome, nine cloud streaks, and a two-layer sun disc. It stays the same in both renderer modes.
+            **Distant LOD ring and culling**
+            - Every 100 m chunk has a cheap far tile: road strips, a block pad, and one flat box per building (84 to 120 triangles, about 1/20 of the detailed mesh, same seed, so the skyline matches the city you reach).
+            - A second background thread builds tiles; at most 2 attach per frame. A tile shows only when its detailed chunk is missing or hidden by draw distance, so there are no holes and no overlap. Tiles outside the ring unload as the car moves.
+            - Panda3D's built-in view-frustum culling skips chunks and tiles behind the camera. The chunk under the car and chunks leaving the 3x3 near grid are swapped between the detailed mesh and the LOD tile without gaps.
+            - Fog starts at 35% of the draw distance and is full at the far edge of the LOD ring (Medium 400 m, High 600 m, Ultra 800 m); Low keeps fog at the draw distance.
+            - Bullet colliders still belong only to loaded near chunks (sidewalks, buildings, lamp posts) and are removed with the chunk. LOD tiles are visual only and add no rigid bodies.
 
-            **Models**
-            - New player car GLB: 1,146 triangles (was 656), 81,720 bytes, four named wheel nodes, sloped lofted body, glass canopy, wing, lights, mirrors, and spokes. Vertex colours only.
-            - Traffic cars now come in two lofted styles: sedan (722 triangles) and van (740 triangles), in eight paint colours, each with front and rear wheel axles that spin with travel.
+            **Graphics detail setting**
+            - New Graphics detail row in Settings (Low, Medium, High, Ultra) with arrows and mouse clicks, applied at once and saved.
+            - Low: ring off. Medium (default): 3-chunk radius, 49 tiles, 40 shown. High: radius 5, 121 tiles, 112 shown. Ultra: radius 7, 225 tiles, 216 shown. Old settings files get Medium.
 
-            **Animation**
-            - Player car: wheels spin with real speed, front wheels steer with the steering angle, and the body pitches under acceleration and rolls in turns. Reset clears it.
-            - Pedestrians: articulated 9-part figures (204 triangles) with a full walk cycle (swinging legs and arms, knee and elbow bend, torso bob, lean, and twist), a bigger and faster hurry stride, and an idle pose with breathing and a slow look around.
+            **More car models**
+            - Traffic now uses six lofted body styles: sedan (722 triangles), hatchback (740), van (740), pickup (766), SUV (776), and sports coupe (872), in 12 paint colours (72 combinations).
+            - These are procedural low-poly models. 500 licensed real car models are not included (see `docs/planning/openworld-notes.md`).
 
             **Everything from earlier versions**
-            - Seeded procedural city in streamed chunks, lane-following traffic (12 cars), sidewalk pedestrians (16 people), Bullet raycast car, delivery runs with timer, marker, minimap target, saved records, two radio stations, delivery chime, engine sound, HUD, menus, and settings (with the new Renderer row).
+            - GLSL 1.20 scene shader with automatic classic fallback, sunset sky dome, detailed player car with animated wheels and body tilt, jointed pedestrians with walk, hurry, and idle animation, seeded procedural city, lane-following traffic, delivery runs, two radio stations, engine sound, HUD, menus, and settings.
 
             **Self-test and benchmark**
-            - `--self-test` now also checks renderer choice for 12 setting/OpenGL cases, shader files and GLSL 120 inputs, the shader fallback path, classic fog, sky geometry, car model nodes and triangle count, wheel spin and steering, body tilt and reset, traffic styles, axles, and wheel spin, the pedestrian rig and pose curves, and the Renderer row in the real settings screen. Returns exit code 0 on success with no window and a silent audio backend.
-            - `--benchmark` starts in the game, measures frame times, saves `benchmark.json`, and quits. The result now includes `renderer`, `renderer_requested`, and `gl_version` next to the earlier fields. `--version` prints the version.
+            - `--self-test` now also checks the LOD tiles (light, deterministic, inside their chunk cell, no colliders), ring counts for radii 0, 3, and 5, tile hand-off when chunks leave or enter the near grid, distance-cull fill, a 10.8 km LOD leak check, all six car styles, the Graphics detail row in the real settings screen, and the new fog ranges. Returns exit code 0 on success with no window and a silent audio backend.
+            - `--benchmark` now also records `graphics_detail`, `lod_radius`, `lod_chunks`, `lod_visible`, and `fog_far`. `--version` prints the version.
 
-            **Not verified in this build:** the shader has not been compiled or drawn on a real GPU yet (the build machine has no display or OpenGL), and no visual look check or target-laptop frame-time measurement was done. If the scene looks wrong in Auto, switch Renderer to Classic (no shader) in Settings and report it.
+            **Not verified in this build:** no shader compile or draw on a real GPU, no visual look check, and no target-laptop frame-time measurement were done. Draw calls rise with Graphics detail (40, 112, or 216 extra tiles); use `--benchmark 30` at each level to measure frame time.
 
-            **Not in this build:** police, traffic collision with the player car, pedestrian collision with cars, more mission types, and traffic or pedestrian sounds.
+            **Not in this build:** AI/neural rendering for realism, 500 real car models, police, traffic or pedestrian collisions, more mission types, and traffic or pedestrian sounds.
 
             The attached `GTA6LowEnd.exe` is a single-file Windows executable built with PyInstaller and Panda3D.
           files: dist/GTA6LowEnd.exe

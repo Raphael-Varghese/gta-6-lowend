@@ -119,10 +119,22 @@ def detect_gl_version(showbase) -> tuple[int, int]:
         return (0, 0)
 
 
-def fog_range_for(draw_distance) -> tuple[float, float]:
-    """Fog starts at 35% of the draw distance and is opaque at the draw distance."""
+def fog_range_for(draw_distance, lod_distance=None) -> tuple[float, float]:
+    """Fog starts at 35% of the draw distance and is opaque at the farthest drawn distance.
+
+    `lod_distance` is the reach of the distant LOD ring in metres. When it is
+    set, fog stays see-through past the near draw distance until the far edge
+    of the LOD ring, so distant tiles fade into the horizon. Without a LOD
+    ring the fog is opaque at the draw distance itself (the 1.1.0 behaviour).
+    """
     distance = max(60.0, float(draw_distance))
-    return (max(25.0, distance * 0.35), distance)
+    far = distance
+    if lod_distance is not None and float(lod_distance) > 0.0:
+        far = max(far, float(lod_distance))
+    near = max(25.0, distance * 0.35)
+    if near > far * 0.8:
+        near = far * 0.8
+    return (near, far)
 
 
 class SceneRenderer:
@@ -144,6 +156,9 @@ class SceneRenderer:
         self.fog: Fog | None = None
         self.fallback_reason = ""
         self.draw_distance = 200.0
+        self.lod_distance = 0.0
+        self.fog_near = 0.0
+        self.fog_far = 0.0
         self._decide()
         self.apply()
 
@@ -201,14 +216,14 @@ class SceneRenderer:
             self.fog = None
             self.root.setShader(self.shader)
             self._apply_static_inputs()
-            self.set_fog_range(self.draw_distance)
+            self.set_fog_range(self.draw_distance, self.lod_distance or None)
         else:
             self.root.clearShader()
             fog = Fog("scene_fog")
             fog.setColor(*FOG_COLOR[:3])
             self.fog = fog
             self.root.setFog(fog)
-            self.set_fog_range(self.draw_distance)
+            self.set_fog_range(self.draw_distance, self.lod_distance or None)
 
     def _apply_static_inputs(self) -> None:
         root = self.root
@@ -219,16 +234,22 @@ class SceneRenderer:
         root.setShaderInput("fog_color", Vec3(*FOG_COLOR[:3]))
         root.setShaderInput("spec_strength", SPEC_STRENGTH)
 
-    def set_fog_range(self, draw_distance) -> None:
-        """Set the fog start and full-fog points from the draw distance."""
+    def set_fog_range(self, draw_distance, lod_distance=None) -> None:
+        """Set the fog start and full-fog points from the draw distance and LOD ring reach."""
         self.draw_distance = max(60.0, float(draw_distance))
-        near, far = fog_range_for(self.draw_distance)
+        lod = max(0.0, float(lod_distance)) if lod_distance is not None else 0.0
+        self.lod_distance = lod
+        self.fog_near, self.fog_far = fog_range_for(self.draw_distance, lod or None)
+        self._write_fog()
+
+    def _write_fog(self) -> None:
+        """Push the stored fog range to the active shader inputs or classic Fog node."""
         if self.mode == RENDERER_SHADER and self.shader is not None:
-            self.root.setShaderInput("fog_near", near)
-            self.root.setShaderInput("fog_far", far)
+            self.root.setShaderInput("fog_near", self.fog_near)
+            self.root.setShaderInput("fog_far", self.fog_far)
         elif self.fog is not None:
             self.fog.setColor(*FOG_COLOR[:3])
-            self.fog.setLinearRange(near, far)
+            self.fog.setLinearRange(self.fog_near, self.fog_far)
 
     def update(self, camera_position) -> None:
         """Pass the camera position to the shader once per frame (for specular and fog)."""

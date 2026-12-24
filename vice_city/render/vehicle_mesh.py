@@ -483,7 +483,221 @@ def _build_van(body: Color) -> list[Triangle]:
     return tris
 
 
-TRAFFIC_STYLES = ("sedan", "van")
+def _build_hatchback(body: Color) -> list[Triangle]:
+    """Small city hatchback: short body, tall cabin, near-vertical hatch glass."""
+    tris: list[Triangle] = []
+    sections = [
+        (1.95, 0.62, 0.32, 0.72, 0.40, 0.70, 0.58, 0.60, 0.64),  # nose
+        (1.72, 0.78, 0.26, 0.84, 0.38, 0.82, 0.68, 0.74, 0.74),  # hood front
+        (0.85, 0.82, 0.25, 0.86, 0.38, 0.84, 0.76, 0.78, 0.84),  # cowl
+        (-1.25, 0.82, 0.25, 0.86, 0.38, 0.84, 0.78, 0.78, 0.86),  # rear deck start
+        (-1.78, 0.78, 0.27, 0.84, 0.40, 0.82, 0.78, 0.74, 0.86),  # tail top
+        (-1.95, 0.66, 0.34, 0.74, 0.44, 0.72, 0.68, 0.64, 0.74),  # tail bumper
+    ]
+    rings = [_section(*s) for s in sections]
+    edges = _body_edge_colors(body)
+    add_loft(tris, rings, [edges] * (len(rings) - 1), cap_start=shade(body, 0.92), cap_end=shade(body, 0.88))
+    canopy = [
+        (0.85, 0.76, 0.835, 0.62, 0.85),
+        (0.25, 0.75, 0.845, 0.60, 1.38),
+        (-0.75, 0.75, 0.85, 0.60, 1.40),
+        (-1.20, 0.77, 0.845, 0.64, 1.36),
+        (-1.70, 0.78, 0.845, 0.68, 1.00),  # hatch glass base
+    ]
+    add_loft(
+        tris,
+        [_canopy_ring(*c) for c in canopy],
+        [
+            [GLASS, GLASS, GLASS, GLASS],
+            [GLASS, GLASS, body, GLASS],
+            [GLASS, GLASS, body, GLASS],
+            [GLASS, GLASS, GLASS, GLASS],
+        ],
+        cap_start=GLASS,
+        cap_end=GLASS,
+        skip_edges=(0,),
+    )
+    add_box(tris, (0.0, 1.955, 0.40), (1.60, 0.12, 0.18), shade(body, 0.55))  # bumpers
+    add_box(tris, (0.0, -1.955, 0.40), (1.58, 0.12, 0.18), shade(body, 0.55))
+    add_box(tris, (0.0, 1.955, 0.60), (0.76, 0.05, 0.10), UNDERBODY)  # grille
+    add_box(tris, (0.0, -1.62, 1.40), (1.16, 0.16, 0.045), shade(body, 0.85))  # roof spoiler
+    for side in (-1.0, 1.0):
+        add_box(tris, (side * 0.50, 1.925, 0.66), (0.32, 0.06, 0.09), HEADLIGHT)
+        add_box(tris, (side * 0.58, -1.945, 0.82), (0.14, 0.05, 0.26), TAILLIGHT)
+        add_box(tris, (side * 0.90, 0.78, 0.94), (0.11, 0.07, 0.07), shade(body, 0.70))  # mirrors
+    add_box(tris, (0.0, -1.965, 0.50), (0.36, 0.03, 0.10), PLATE)
+    return tris
+
+
+def _build_pickup(body: Color) -> list[Triangle]:
+    """Pickup truck: tall hood and cab, open cargo bed with side walls and tailgate."""
+    tris: list[Triangle] = []
+    sections = [
+        (2.55, 0.72, 0.44, 0.86, 0.54, 0.84, 0.86, 0.72, 0.92),  # nose
+        (2.30, 0.90, 0.36, 0.96, 0.52, 0.94, 0.94, 0.84, 1.02),  # hood front
+        (1.30, 0.94, 0.34, 1.00, 0.52, 0.96, 1.02, 0.88, 1.06),  # cowl
+        (0.95, 0.94, 0.34, 1.00, 0.52, 0.96, 1.06, 0.90, 1.08),  # windshield base
+        (-0.30, 0.94, 0.34, 1.00, 0.52, 0.96, 1.06, 0.90, 1.08),  # cab rear
+    ]
+    rings = [_section(*s) for s in sections]
+    edges = _body_edge_colors(body)
+    add_loft(tris, rings, [edges] * (len(rings) - 1), cap_start=shade(body, 0.92), cap_end=shade(body, 0.88))
+    canopy = [
+        (0.95, 0.88, 1.045, 0.74, 1.06),
+        (0.45, 0.86, 1.06, 0.72, 1.72),
+        (-0.25, 0.86, 1.06, 0.72, 1.74),
+        (-0.42, 0.88, 1.045, 0.74, 1.10),
+    ]
+    add_loft(
+        tris,
+        [_canopy_ring(*c) for c in canopy],
+        [
+            [GLASS, GLASS, GLASS, GLASS],
+            [GLASS, GLASS, body, GLASS],
+            [GLASS, GLASS, GLASS, GLASS],
+        ],
+        cap_start=GLASS,
+        cap_end=GLASS,
+        skip_edges=(0,),
+    )
+    # Cargo bed: floor, two side walls, front wall, tailgate.
+    add_box(tris, (0.0, -1.43, 0.56), (1.88, 2.26, 0.10), UNDERBODY)
+    for side in (-1.0, 1.0):
+        add_box(tris, (side * 0.94, -1.43, 0.95), (0.12, 2.26, 0.72), body)
+    add_box(tris, (0.0, -0.36, 0.95), (1.76, 0.12, 0.72), body)
+    add_box(tris, (0.0, -2.56, 0.95), (1.76, 0.12, 0.72), shade(body, 0.80))
+    # Bumpers, grille, lights, mirrors, plate.
+    add_box(tris, (0.0, 2.58, 0.50), (1.84, 0.12, 0.22), UNDERBODY)
+    add_box(tris, (0.0, -2.68, 0.50), (1.88, 0.14, 0.22), UNDERBODY)
+    add_box(tris, (0.0, 2.58, 0.76), (0.98, 0.06, 0.22), shade(body, 0.55))
+    for side in (-1.0, 1.0):
+        add_box(tris, (side * 0.52, 2.55, 0.90), (0.30, 0.07, 0.12), HEADLIGHT)
+        add_box(tris, (side * 0.74, -2.625, 0.86), (0.20, 0.05, 0.34), TAILLIGHT)
+        add_box(tris, (side * 0.98, 0.90, 1.20), (0.12, 0.08, 0.14), shade(body, 0.70))  # mirrors
+    add_box(tris, (0.0, -2.77, 0.60), (0.38, 0.03, 0.12), PLATE)
+    return tris
+
+
+def _build_suv(body: Color) -> list[Triangle]:
+    """SUV: tall wagon body, long roof, roof rails, tall tailgate glass, lower cladding."""
+    tris: list[Triangle] = []
+    sections = [
+        (2.30, 0.74, 0.42, 0.86, 0.50, 0.84, 0.90, 0.74, 0.96),  # nose
+        (2.05, 0.90, 0.36, 0.97, 0.50, 0.94, 1.00, 0.84, 1.06),  # hood front
+        (1.15, 0.94, 0.35, 0.99, 0.50, 0.96, 1.08, 0.90, 1.12),  # cowl
+        (-1.70, 0.94, 0.35, 0.99, 0.50, 0.96, 1.08, 0.90, 1.12),  # rear deck
+        (-2.20, 0.88, 0.38, 0.94, 0.52, 0.92, 1.06, 0.82, 1.10),  # tail top
+        (-2.35, 0.76, 0.44, 0.86, 0.54, 0.84, 1.00, 0.72, 1.04),  # tail bumper
+    ]
+    rings = [_section(*s) for s in sections]
+    edges = _body_edge_colors(body)
+    add_loft(tris, rings, [edges] * (len(rings) - 1), cap_start=shade(body, 0.92), cap_end=shade(body, 0.88))
+    canopy = [
+        (1.15, 0.88, 1.085, 0.76, 1.10),
+        (0.55, 0.86, 1.10, 0.74, 1.80),
+        (-0.85, 0.86, 1.10, 0.74, 1.82),
+        (-1.80, 0.88, 1.085, 0.76, 1.76),
+        (-2.15, 0.88, 1.08, 0.78, 1.22),  # tall tailgate glass
+    ]
+    add_loft(
+        tris,
+        [_canopy_ring(*c) for c in canopy],
+        [
+            [GLASS, GLASS, GLASS, GLASS],
+            [GLASS, GLASS, body, GLASS],
+            [GLASS, GLASS, body, GLASS],
+            [GLASS, GLASS, GLASS, GLASS],
+        ],
+        cap_start=GLASS,
+        cap_end=GLASS,
+        skip_edges=(0,),
+    )
+    for side in (-1.0, 1.0):
+        add_box(tris, (side * 0.72, -0.45, 1.84), (0.05, 2.40, 0.05), UNDERBODY)  # roof rails
+        add_box(tris, (side * 0.88, 0.90, 1.22), (0.12, 0.08, 0.12), shade(body, 0.70))  # mirrors
+        add_box(tris, (side * 0.98, 0.0, 0.40), (0.05, 2.90, 0.16), UNDERBODY)  # lower cladding
+        add_box(tris, (side * 0.60, 2.37, 0.92), (0.34, 0.06, 0.10), HEADLIGHT)
+        add_box(tris, (side * 0.70, -2.37, 1.00), (0.16, 0.05, 0.30), TAILLIGHT)
+    add_box(tris, (0.0, 2.32, 0.52), (1.76, 0.12, 0.22), UNDERBODY)  # front bumper
+    add_box(tris, (0.0, -2.37, 0.52), (1.76, 0.12, 0.22), UNDERBODY)  # rear bumper
+    add_box(tris, (0.0, 2.39, 0.76), (0.94, 0.05, 0.18), shade(body, 0.55))  # grille
+    add_box(tris, (0.0, -2.37, 0.70), (0.38, 0.03, 0.11), PLATE)
+    return tris
+
+
+def _build_sports(body: Color) -> list[Triangle]:
+    """Low, wide sports coupe: long hood, fastback glass, rear wing, splitter."""
+    tris: list[Triangle] = []
+    sections = [
+        (2.20, 0.66, 0.28, 0.84, 0.36, 0.82, 0.48, 0.66, 0.52),  # nose
+        (1.95, 0.88, 0.24, 0.98, 0.36, 0.96, 0.56, 0.84, 0.62),  # hood front
+        (0.95, 0.90, 0.22, 0.99, 0.36, 0.96, 0.64, 0.86, 0.70),  # cowl
+        (-1.05, 0.90, 0.22, 0.99, 0.36, 0.96, 0.66, 0.86, 0.72),  # rear deck
+        (-1.95, 0.86, 0.24, 0.96, 0.38, 0.94, 0.66, 0.80, 0.74),
+        (-2.20, 0.68, 0.30, 0.82, 0.40, 0.80, 0.58, 0.64, 0.62),  # tail
+    ]
+    rings = [_section(*s) for s in sections]
+    edges = _body_edge_colors(body)
+    add_loft(tris, rings, [edges] * (len(rings) - 1), cap_start=shade(body, 0.92), cap_end=shade(body, 0.88))
+    canopy = [
+        (0.95, 0.80, 0.685, 0.62, 0.70),
+        (0.20, 0.78, 0.70, 0.58, 1.14),
+        (-0.55, 0.78, 0.705, 0.56, 1.22),
+        (-1.45, 0.80, 0.705, 0.58, 0.86),
+        (-1.95, 0.82, 0.725, 0.66, 0.75),  # fastback glass base
+    ]
+    add_loft(
+        tris,
+        [_canopy_ring(*c) for c in canopy],
+        [
+            [GLASS, GLASS, GLASS, GLASS],
+            [GLASS, GLASS, body, GLASS],
+            [GLASS, GLASS, GLASS, GLASS],
+            [GLASS, GLASS, GLASS, GLASS],
+        ],
+        cap_start=GLASS,
+        cap_end=GLASS,
+        skip_edges=(0,),
+    )
+    # Rear wing on two supports with end plates.
+    add_box(tris, (0.0, -1.88, 0.99), (1.78, 0.30, 0.05), shade(body, 0.85))
+    for side in (-1.0, 1.0):
+        add_box(tris, (side * 0.58, -1.88, 0.85), (0.06, 0.12, 0.24), shade(body, 0.70))
+        add_box(tris, (side * 0.89, -1.88, 1.00), (0.04, 0.32, 0.14), shade(body, 0.55))
+        add_box(tris, (side * 0.93, 0.0, 0.26), (0.05, 2.10, 0.10), UNDERBODY)  # side skirts
+        add_box(tris, (side * 0.975, -0.55, 0.50), (0.05, 0.42, 0.14), UNDERBODY)  # side intakes
+        add_box(tris, (side * 0.84, 0.55, 0.75), (0.14, 0.05, 0.05), UNDERBODY)  # mirror arms
+        add_box(tris, (side * 0.95, 0.53, 0.77), (0.13, 0.09, 0.075), body)  # mirror caps
+        add_box(tris, (side * 0.28, -2.21, 0.33), (0.12, 0.10, 0.07), CHROME)  # exhaust tips
+        add_box(tris, (side * 0.55, 2.215, 0.445), (0.30, 0.05, 0.055), HEADLIGHT)
+    add_box(tris, (0.0, 2.14, 0.20), (1.84, 0.34, 0.05), UNDERBODY)  # front splitter
+    add_box(tris, (0.0, 2.21, 0.36), (0.86, 0.05, 0.09), UNDERBODY)  # grille
+    add_box(tris, (0.0, -2.14, 0.26), (1.50, 0.20, 0.10), UNDERBODY)  # rear diffuser
+    add_box(tris, (0.0, -2.22, 0.58), (1.18, 0.05, 0.07), TAILLIGHT)  # taillight bar
+    add_box(tris, (0.0, -2.235, 0.46), (0.38, 0.03, 0.10), PLATE)
+    return tris
+
+
+TRAFFIC_STYLES = ("sedan", "hatchback", "van", "pickup", "suv", "sports")
+
+# Wheel radius, wheel half-width, wheel track (half of it on each side), and axle offset.
+TRAFFIC_SPECS = {
+    "sedan": {"wheel_radius": SEDAN_WHEEL_RADIUS, "half_width": 0.11, "track": 0.80, "axle_y": 1.35},
+    "hatchback": {"wheel_radius": 0.30, "half_width": 0.105, "track": 0.77, "axle_y": 1.22},
+    "van": {"wheel_radius": VAN_WHEEL_RADIUS, "half_width": 0.12, "track": 0.86, "axle_y": 1.55},
+    "pickup": {"wheel_radius": 0.38, "half_width": 0.13, "track": 0.88, "axle_y": 1.66},
+    "suv": {"wheel_radius": 0.37, "half_width": 0.125, "track": 0.86, "axle_y": 1.42},
+    "sports": {"wheel_radius": 0.33, "half_width": 0.135, "track": 0.86, "axle_y": 1.36},
+}
+
+_TRAFFIC_BUILDERS = {
+    "sedan": _build_sedan,
+    "hatchback": _build_hatchback,
+    "van": _build_van,
+    "pickup": _build_pickup,
+    "suv": _build_suv,
+    "sports": _build_sports,
+}
 
 
 def build_traffic_parts(style: str, body_color: Color) -> dict:
@@ -493,16 +707,13 @@ def build_traffic_parts(style: str, body_color: Color) -> dict:
     the hub at the local origin. The runtime places the front axle at
     `(0, axle_front_y, wheel_radius)` and the rear axle at `(0, axle_rear_y, wheel_radius)`.
     """
-    if style == "van":
-        body_tris = _build_van(body_color)
-        radius, half_width = VAN_WHEEL_RADIUS, 0.12
-        track, axle_y = 0.86, 1.55
-    elif style == "sedan":
-        body_tris = _build_sedan(body_color)
-        radius, half_width = SEDAN_WHEEL_RADIUS, 0.11
-        track, axle_y = 0.80, 1.35
-    else:
+    builder = _TRAFFIC_BUILDERS.get(style)
+    if builder is None:
         raise ValueError(f"Unknown traffic car style: {style}")
+    spec = TRAFFIC_SPECS[style]
+    body_tris = builder(body_color)
+    radius, half_width = spec["wheel_radius"], spec["half_width"]
+    track, axle_y = spec["track"], spec["axle_y"]
     front: list[Triangle] = []
     rear: list[Triangle] = []
     for side in (-1.0, 1.0):

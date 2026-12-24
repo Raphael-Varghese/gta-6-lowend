@@ -21,6 +21,8 @@ from ..settings import (
     DISPLAY_MODES,
     DRAW_DISTANCE_OPTIONS,
     FPS_CAP_OPTIONS,
+    GRAPHICS_DETAIL_LABELS,
+    GRAPHICS_DETAIL_MODES,
     RENDERER_LABELS,
     RENDERER_MODES,
     RESOLUTION_OPTIONS,
@@ -342,6 +344,15 @@ class GameMenus:
                 value=self._draw_distance_text,
             ),
             RowSpec(
+                "graphics_detail",
+                "Graphics detail",
+                "choice",
+                on_adjust=lambda d: self._adjust_choice(
+                    "graphics_detail", GRAPHICS_DETAIL_MODES, d
+                ),
+                value=self._graphics_detail_text,
+            ),
+            RowSpec(
                 "renderer",
                 "Renderer",
                 "choice",
@@ -411,9 +422,9 @@ class GameMenus:
             settings_specs,
             on_click=self._click,
             title_z=0.66,
-            subtitle_z=0.54,
-            start_z=0.36,
-            spacing=0.125,
+            subtitle_z=0.55,
+            start_z=0.37,
+            spacing=0.115,
             title_scale=0.10,
         )
         self._screens = {
@@ -503,6 +514,9 @@ class GameMenus:
 
     def _draw_distance_text(self) -> str:
         return f"{self._get_settings().draw_distance:.0f} m"
+
+    def _graphics_detail_text(self) -> str:
+        return GRAPHICS_DETAIL_LABELS.get(self._get_settings().graphics_detail, "Medium")
 
     def _renderer_text(self) -> str:
         return RENDERER_LABELS.get(self._get_settings().renderer, "Auto")

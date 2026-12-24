@@ -97,12 +97,17 @@ from .settings import (
     DISPLAY_BORDERLESS,
     DISPLAY_FULLSCREEN,
     DISPLAY_WINDOWED,
+    GRAPHICS_HIGH,
+    GRAPHICS_LOW,
+    GRAPHICS_MEDIUM,
+    GRAPHICS_ULTRA,
     RENDERER_AUTO,
     RENDERER_CLASSIC,
     RENDERER_SHADER,
     VOLUME_KEYS,
     Settings,
     load_settings,
+    lod_radius_for,
     save_settings,
     settings_path,
 )
@@ -121,7 +126,6 @@ from .vehicle.physics import BulletCar
 from .world.chunk import (
     BLOCK_MARGIN,
     CHUNK_SIZE,
-    LAMP_ALONG,
     build_chunk_data,
     chunk_for_point,
 )
@@ -141,7 +145,8 @@ from .traffic.road_graph import (
 from .traffic.spawner import TrafficSystem
 from .traffic.vehicle_ai import TrafficCar
 from .world.city_generator import BLOCK_GAP, CITY_SEED, MAX_HEIGHT, generate_buildings
-from .world.streaming import StreamingWorld
+from .world.lod import LOD_BASE_BOXES, lod_boxes
+from .world.streaming import StreamingWorld, lod_ring_coords, lod_view_distance
 
 BENCHMARK_WARMUP_SECONDS = 1.0
 MISSION_SEED = 20261119
@@ -189,8 +194,14 @@ class GameApp(ShowBase):
             self.render,
             self.car.world,
             view_distance=float(self.settings.draw_distance),
+            lod_radius=lod_radius_for(self.settings.graphics_detail),
         )
         self.streaming.preload(self.car.get_state().position)
+        # Fog stays see-through up to the far edge of the LOD ring, so far tiles fade into the horizon.
+        self.renderer.set_fog_range(
+            self.settings.draw_distance, self.streaming.lod_view_distance or None
+        )
+        self.streaming.preload_lod(self.car.get_state().position)
         self.traffic = TrafficSystem(self.render)
         self.traffic.preload(self.car.get_state().position, self.streaming.loaded_coords())
         self.pedestrians = PedestrianSystem(self.render)
@@ -301,13 +312,21 @@ class GameApp(ShowBase):
         apply_fps_cap(ClockObject.getGlobalClock(), self.settings.fps_cap)
 
     def _apply_draw_distance(self) -> None:
+        """Apply draw distance, graphics detail (LOD ring radius), and the matching fog range."""
         self.streaming.view_distance = float(self.settings.draw_distance)
-        self.renderer.set_fog_range(self.settings.draw_distance)
+        self.streaming.set_lod_radius(lod_radius_for(self.settings.graphics_detail))
+        self._apply_fog_range()
+
+    def _apply_fog_range(self) -> None:
+        """Set fog start/end from the draw distance and the current LOD ring reach."""
+        self.renderer.set_fog_range(
+            self.settings.draw_distance, self.streaming.lod_view_distance or None
+        )
 
     def _apply_renderer(self) -> None:
         """Re-apply the renderer setting (shader or classic) and keep the current fog range."""
         self.renderer.set_requested(self.settings.renderer, detect_gl_version(self))
-        self.renderer.set_fog_range(self.settings.draw_distance)
+        self._apply_fog_range()
 
     def _apply_audio_volumes(self) -> None:
         self.audio.apply_volumes(
@@ -325,14 +344,14 @@ class GameApp(ShowBase):
             self._apply_window_settings()
         if "fps_cap" in changes:
             self._apply_fps_cap()
-        if "draw_distance" in changes:
+        if any(key in changes for key in ("draw_distance", "graphics_detail")):
             self._apply_draw_distance()
         if "renderer" in changes:
             self._apply_renderer()
         if any(key in changes for key in VOLUME_KEYS):
             self._apply_audio_volumes()
-        if "draw_distance" in changes:
-            # Apply culling now, so the world behind a menu changes at once.
+        if any(key in changes for key in ("draw_distance", "graphics_detail")):
+            # Apply culling and the LOD ring now, so the world behind a menu changes at once.
             self.streaming.update(self.car.get_state().position)
         try:
             save_settings(self.settings, self._settings_file)
@@ -558,6 +577,7 @@ class GameApp(ShowBase):
         self.audio.update_engine(0.0, 0.0, 0.0, self.car.tuning.max_speed_ms)
         position = self.car.get_state().position
         self.streaming.preload(position)
+        self.streaming.preload_lod(position, timeout=2.0)
         self.traffic.preload(position, self.streaming.loaded_coords())
         self.pedestrians.preload(position, self.streaming.loaded_coords())
 
@@ -568,6 +588,7 @@ class GameApp(ShowBase):
         self._run_render_self_test()
         self._run_procedural_self_test()
         self._run_streaming_self_test()
+        self._run_world_lod_self_test()
         self._run_long_drive_self_test()
         self._run_traffic_self_test()
         self._run_pedestrian_self_test()
@@ -678,12 +699,28 @@ class GameApp(ShowBase):
             raise RuntimeError("Classic mode has no scene fog")
         if any(abs(a - b) > 1e-6 for a, b in zip(r.fog.getColor(), FOG_COLOR)):
             raise RuntimeError("Classic fog color does not match the horizon color")
-        near, far = fog_range_for(self.settings.draw_distance)
+        # Fog helper: opaque at the draw distance, or at the LOD ring edge when the ring is on.
+        for draw, lod, expected in (
+            (200.0, None, (70.0, 200.0)),
+            (100.0, 300.0, (35.0, 300.0)),
+            (200.0, 400.0, (70.0, 400.0)),
+            (60.0, None, (25.0, 60.0)),
+        ):
+            if fog_range_for(draw, lod) != expected:
+                raise RuntimeError(
+                    f"fog_range_for({draw}, {lod}) = {fog_range_for(draw, lod)}, expected {expected}"
+                )
+        expected_lod = self.streaming.lod_view_distance or None
+        if expected_lod != 400.0 or r.lod_distance != 400.0:
+            raise RuntimeError(
+                f"Default graphics detail LOD fog is wrong: {r.lod_distance}, expected 400.0"
+            )
+        near, far = fog_range_for(self.settings.draw_distance, expected_lod)
         if (
             abs(r.fog.getLinearOnsetPoint()[1] - near) > 1e-4
             or abs(r.fog.getLinearOpaquePoint()[1] - far) > 1e-4
         ):
-            raise RuntimeError("Classic fog range does not follow the draw distance")
+            raise RuntimeError("Classic fog range does not follow the draw distance and LOD ring")
         sky_tris = count_triangles(self.scene.sky)
         if sky_tris != len(sky_triangles()) or sky_tris < 250:
             raise RuntimeError(f"Sky mesh triangle count is wrong: {sky_tris}")
@@ -703,9 +740,11 @@ class GameApp(ShowBase):
             raise RuntimeError("The sky dome received the scene shader")
         if self.render.getFog() is not None:
             raise RuntimeError("Fixed-function fog stayed on in shader mode")
-        r.set_fog_range(300.0)
-        if r.draw_distance != 300.0:
-            raise RuntimeError("Fog range was not updated in shader mode")
+        r.set_fog_range(300.0, 500.0)
+        if r.draw_distance != 300.0 or r.fog_far != 500.0 or abs(r.fog_near - 105.0) > 1e-9:
+            raise RuntimeError(
+                f"Fog range was not updated in shader mode: {r.fog_near}, {r.fog_far}"
+            )
         r.update((1.0, 2.0, 3.0))
         for name in (
             "camera_pos",
@@ -722,7 +761,9 @@ class GameApp(ShowBase):
                 raise RuntimeError(f"Shader input {name} was not set")
         # Back to the saved renderer setting for the remaining checks and the running game.
         r.set_requested(self.settings.renderer, detect_gl_version(self))
-        r.set_fog_range(self.settings.draw_distance)
+        r.set_fog_range(self.settings.draw_distance, self.streaming.lod_view_distance or None)
+        if abs(r.fog_far - 400.0) > 1e-9 or r.lod_distance != 400.0:
+            raise RuntimeError(f"Fog range was not restored to the LOD ring reach: {r.fog_far}")
         if r.mode != RENDERER_CLASSIC or node_uses_shader(self.scene.ground):
             raise RuntimeError("Renderer did not return to classic mode after the shader check")
         if self.render.getFog() is None:
@@ -992,17 +1033,167 @@ class GameApp(ShowBase):
             "shortframes": loaded_shortframes,
         }
 
+    def _run_world_lod_self_test(self) -> None:
+        """Check the distant LOD ring: light tiles, no colliders, hand-off, culling, and cleanup."""
+        # 1) Tile data: deterministic, one box per building or plaza, far lighter than near data.
+        tiles_a = lod_boxes(2, -3)
+        if tiles_a != lod_boxes(2, -3):
+            raise RuntimeError("LOD tile data is not deterministic for the same chunk")
+        if tiles_a == lod_boxes(7, 4):
+            raise RuntimeError("Two different chunks got the same LOD tile layout")
+        lots = generate_buildings(
+            2,
+            -3,
+            seed=CITY_SEED,
+            block_min=BLOCK_MARGIN,
+            block_max=CHUNK_SIZE - BLOCK_MARGIN,
+            chunk_size=CHUNK_SIZE,
+        )
+        if len(tiles_a) != LOD_BASE_BOXES + len(lots):
+            raise RuntimeError(
+                f"LOD tile has {len(tiles_a)} boxes, expected {LOD_BASE_BOXES + len(lots)}"
+            )
+        ox, oy = 2 * CHUNK_SIZE, -3 * CHUNK_SIZE
+        for size, _color, center in tiles_a:
+            if size[0] <= 0.0 or size[1] <= 0.0 or size[2] <= 0.0:
+                raise RuntimeError("LOD tile box has an empty size")
+            if not (
+                ox - ROAD_HALF_WIDTH - 1e-6 <= center[0] <= ox + CHUNK_SIZE + ROAD_HALF_WIDTH + 1e-6
+                and oy - ROAD_HALF_WIDTH - 1e-6 <= center[1] <= oy + CHUNK_SIZE + ROAD_HALF_WIDTH + 1e-6
+                and center[2] - size[2] / 2.0 >= -0.02
+                and center[2] + size[2] / 2.0 <= MAX_HEIGHT + 1e-6
+            ):
+                raise RuntimeError(f"LOD tile box is outside its chunk cell or underground: {center} {size}")
+        lod_tris = len(tiles_a) * 12
+        near_tris = len(build_chunk_data(2, -3).near_boxes) * 12
+        if lod_tris * 4 > near_tris:
+            raise RuntimeError(f"LOD tile is not light enough: {lod_tris} triangles vs {near_tris} near")
+
+        # 2) Default ring (Medium, radius 3): 49 tiles, hidden under the 9 visible near chunks.
+        streaming = self.streaming
+        saved_radius = streaming.lod_radius
+        if saved_radius != 3:
+            raise RuntimeError(f"Default graphics detail should give a LOD radius of 3, got {saved_radius}")
+        if (
+            lod_view_distance(0) != 0.0
+            or lod_view_distance(3) != 400.0
+            or lod_view_distance(5) != 600.0
+            or lod_view_distance(7) != 800.0
+        ):
+            raise RuntimeError("LOD fog distances are wrong")
+        focus = (50.0, 50.0)
+        streaming.preload(focus)
+        expected_colliders = sum(len(build_chunk_data(*c).colliders) for c in streaming.loaded_coords())
+        stats = streaming.preload_lod(focus, timeout=5.0)
+        ring = lod_ring_coords((0, 0), 3)
+        if streaming.lod_coords() != ring:
+            raise RuntimeError(f"LOD ring at spawn is wrong: {len(streaming.lod_coords())} tiles")
+        if (stats.lod_chunks, stats.lod_visible, stats.lod_hidden) != (49, 40, 9):
+            raise RuntimeError(
+                f"Default LOD counts are wrong: chunks={stats.lod_chunks} "
+                f"visible={stats.lod_visible} hidden={stats.lod_hidden}"
+            )
+        if streaming.collider_count() != expected_colliders or stats.buildings <= 0:
+            raise RuntimeError("LOD tiles changed the near collider count")
+        for coord in ring:
+            node = streaming.get_lod_node(coord)
+            if node is None or node.isEmpty():
+                raise RuntimeError(f"LOD tile {coord} is missing")
+            near_chunk = streaming.get_chunk(coord)
+            if near_chunk is not None and near_chunk.visible:
+                if not node.isHidden():
+                    raise RuntimeError(f"LOD tile {coord} overlaps a visible near chunk")
+            elif node.isHidden():
+                raise RuntimeError(f"LOD tile {coord} is hidden outside the near grid")
+            if count_triangles(node) != len(lod_boxes(*coord)) * 12:
+                raise RuntimeError(f"LOD tile {coord} has the wrong triangle count")
+
+        # 3) Detail Low turns the ring off and removes every tile.
+        streaming.set_lod_radius(0)
+        stats = streaming.preload_lod(focus, timeout=3.0)
+        if stats.lod_chunks != 0 or streaming.lod_coords():
+            raise RuntimeError("LOD tiles stayed after the ring was turned off")
+        if streaming.preload(focus).loaded != 9:
+            raise RuntimeError("Near chunks changed when the LOD ring was turned off")
+
+        # 4) Wider ring (High, radius 5): 121 tiles, 112 shown, 9 hidden below near chunks.
+        streaming.set_lod_radius(5)
+        stats = streaming.preload_lod(focus, timeout=6.0)
+        if (stats.lod_chunks, stats.lod_visible, stats.lod_hidden) != (121, 112, 9):
+            raise RuntimeError(
+                f"High LOD counts are wrong: chunks={stats.lod_chunks} "
+                f"visible={stats.lod_visible} hidden={stats.lod_hidden}"
+            )
+
+        # 5) Move 3 chunks (300 m): the ring follows, old tiles unload, old near chunks fall back to LOD.
+        focus2 = (50.0, 350.0)
+        streaming.preload(focus2)
+        stats = streaming.preload_lod(focus2, timeout=8.0)
+        ring2 = lod_ring_coords((0, 3), 5)
+        if streaming.lod_coords() != ring2:
+            raise RuntimeError(f"LOD ring after moving is wrong: {len(streaming.lod_coords())} tiles")
+        if (stats.lod_chunks, stats.lod_visible, stats.lod_hidden) != (121, 112, 9):
+            raise RuntimeError(
+                f"LOD counts after moving are wrong: chunks={stats.lod_chunks} "
+                f"visible={stats.lod_visible} hidden={stats.lod_hidden}"
+            )
+        if streaming.get_lod_node((0, -3)) is not None:
+            raise RuntimeError("A LOD tile far behind the car was not removed")
+        handoff = streaming.get_lod_node((0, 1))
+        near_handoff = streaming.get_chunk((0, 1))
+        if handoff is None or handoff.isHidden() or near_handoff is not None:
+            raise RuntimeError("A chunk that left the near grid did not switch to its LOD tile")
+        entered = streaming.get_chunk((0, 3))
+        entered_lod = streaming.get_lod_node((0, 3))
+        if entered is None or not entered.visible or entered.node.isHidden():
+            raise RuntimeError("The chunk under the new position is not shown in detail")
+        if entered_lod is None or not entered_lod.isHidden():
+            raise RuntimeError("The LOD tile under the new position is not hidden behind the near chunk")
+
+        # 6) A near chunk hidden by distance culling shows its LOD tile instead (no hole).
+        stats = streaming.update((0.0, 300.0))
+        culled = streaming.get_chunk((1, 4))
+        culled_lod = streaming.get_lod_node((1, 4))
+        if culled is None or culled.visible or not culled.node.isHidden():
+            raise RuntimeError("The far corner chunk was not distance-culled from the chunk corner")
+        if culled_lod is None or culled_lod.isHidden():
+            raise RuntimeError("The distance-culled chunk left a hole; its LOD tile is hidden")
+        if (stats.lod_visible, stats.lod_hidden, stats.hidden) != (113, 8, 1):
+            raise RuntimeError(
+                f"LOD culling fill counts are wrong: visible={stats.lod_visible} "
+                f"hidden={stats.lod_hidden} culled={stats.hidden}"
+            )
+
+        # Restore the default ring and the spawn area for the checks that follow.
+        streaming.set_lod_radius(saved_radius)
+        streaming.preload(focus)
+        streaming.preload_lod(focus, timeout=5.0)
+        self._world_lod_test_info = {
+            "tile_boxes": len(tiles_a),
+            "tile_triangles": lod_tris,
+            "near_triangles": near_tris,
+            "radii_checked": [0, 3, 5],
+            "tiles_at_radius_3": 49,
+            "tiles_at_radius_5": 121,
+            "culling_fill_counts": [113, 8, 1],
+            "max_update_ms": round(streaming.max_update_ms, 3),
+        }
+
     def _run_long_drive_self_test(self) -> None:
         """Stream along a 10.8 km road (5 minutes at 36 m/s) and check for leaks."""
         streaming = self.streaming
         y = -20.0
         end_y = y + LONG_DRIVE_DISTANCE
         streaming.preload((0.0, y))
+        lod_expected = (2 * streaming.lod_radius + 1) ** 2
+        streaming.preload_lod((0.0, y), timeout=5.0)
         steps_pending = 0
         max_loaded = 0
         max_ready = 0
         max_pending = 0
         max_attach = 0
+        max_lod_chunks = 0
+        max_lod_pending = 0
         while y < end_y - 1e-9:
             y = min(y + LONG_DRIVE_STEP, end_y)
             stats = streaming.update((0.0, y))
@@ -1011,13 +1202,15 @@ class GameApp(ShowBase):
             max_ready = max(max_ready, stats.ready)
             max_pending = max(max_pending, stats.pending)
             max_attach = max(max_attach, stats.attached_this_frame)
+            max_lod_chunks = max(max_lod_chunks, stats.lod_chunks)
+            max_lod_pending = max(max_lod_pending, stats.lod_pending)
             time.sleep(STREAMING_TEST_FRAME_SLEEP)
 
-        # Let the last border settle, then check the loaded grid and colliders.
-        deadline = time.perf_counter() + 2.0
+        # Let the last border and the last LOD tiles settle, then check both layers.
+        deadline = time.perf_counter() + 5.0
         while True:
             stats = streaming.update((0.0, end_y))
-            if stats.loaded == 9 or time.perf_counter() >= deadline:
+            if (stats.loaded == 9 and stats.lod_chunks == lod_expected) or time.perf_counter() >= deadline:
                 break
             time.sleep(0.002)
         center = chunk_for_point(0.0, end_y)
@@ -1041,6 +1234,20 @@ class GameApp(ShowBase):
             raise RuntimeError(f"Prefetch buffer grew too large: {max_ready} ready chunks")
         if max_pending > 25:
             raise RuntimeError(f"Request queue grew too large: {max_pending} pending chunks")
+        expected_lod = lod_ring_coords(center, streaming.lod_radius)
+        if streaming.lod_coords() != expected_lod or stats.lod_chunks != lod_expected:
+            raise RuntimeError(
+                f"Wrong LOD ring after long drive: {len(streaming.lod_coords())} tiles, "
+                f"expected {lod_expected}"
+            )
+        if max_lod_chunks > lod_expected:
+            raise RuntimeError(f"LOD tile leak during long drive: {max_lod_chunks} tiles at once")
+        if max_lod_pending > 2 * lod_expected:
+            raise RuntimeError(f"LOD request queue grew too large: {max_lod_pending} pending tiles")
+        if stats.lod_hidden != 9 or stats.lod_visible != lod_expected - 9:
+            raise RuntimeError(
+                f"LOD visibility after long drive is wrong: visible={stats.lod_visible} hidden={stats.lod_hidden}"
+            )
         self._long_drive_test_info = {
             "distance_m": LONG_DRIVE_DISTANCE,
             "updates": steps_pending,
@@ -1050,6 +1257,10 @@ class GameApp(ShowBase):
             "max_attach_per_frame": max_attach,
             "max_update_ms": round(streaming.max_update_ms, 3),
             "final_buildings": stats.buildings,
+            "lod_expected": lod_expected,
+            "max_lod_chunks": max_lod_chunks,
+            "max_lod_pending": max_lod_pending,
+            "final_lod_chunks": stats.lod_chunks,
         }
 
     def _run_traffic_self_test(self) -> None:
@@ -1172,7 +1383,7 @@ class GameApp(ShowBase):
             if moved < 15.0:
                 raise RuntimeError(f"Traffic car moved only {moved:.2f} m in 3 seconds")
 
-        # 3b) Meshes: sedan and van styles, two wheel axles per car, and spin with travel.
+        # 3b) Meshes: all six body styles, two wheel axles per car, and spin with travel.
         styles_seen = sorted({str(car.np.getPythonTag("style")) for car in traffic.cars})
         for style in vehicle_mesh.TRAFFIC_STYLES:
             sample = build_traffic_car(f"traffic_probe_{style}", (0.9, 0.4, 0.3, 1.0), style)
@@ -1230,8 +1441,10 @@ class GameApp(ShowBase):
             "max_step_m": round(max_step, 3),
             "cars_after_jump": len(traffic.cars),
             "styles": styles_seen,
-            "sedan_triangles": vehicle_mesh.traffic_triangles("sedan"),
-            "van_triangles": vehicle_mesh.traffic_triangles("van"),
+            "traffic_triangles": {
+                style: vehicle_mesh.traffic_triangles(style)
+                for style in vehicle_mesh.TRAFFIC_STYLES
+            },
             "max_update_ms": round(traffic.max_update_ms, 3),
         }
 
@@ -1910,6 +2123,7 @@ class GameApp(ShowBase):
                 display_mode=DISPLAY_BORDERLESS,
                 fps_cap=60,
                 draw_distance=250.0,
+                graphics_detail=GRAPHICS_HIGH,
                 renderer=RENDERER_SHADER,
                 master_volume=0.6,
                 music_volume=0.4,
@@ -1930,6 +2144,7 @@ class GameApp(ShowBase):
                         "display_mode": "weird",
                         "fps_cap": -5,
                         "draw_distance": 9999,
+                        "graphics_detail": "weird",
                         "renderer": "weird",
                         "master_volume": 4.0,
                         "music_volume": -2.0,
@@ -1946,6 +2161,7 @@ class GameApp(ShowBase):
                 or bad.display_mode != DISPLAY_WINDOWED
                 or bad.fps_cap != 0
                 or bad.draw_distance != 300.0
+                or bad.graphics_detail != GRAPHICS_MEDIUM
                 or bad.renderer != RENDERER_AUTO
                 or bad.master_volume != 1.0
                 or bad.music_volume != 0.0
@@ -1969,6 +2185,7 @@ class GameApp(ShowBase):
                 or old.height != 720
                 or old.fps_cap != 30
                 or old.draw_distance != 200.0
+                or old.graphics_detail != GRAPHICS_MEDIUM
                 or old.renderer != RENDERER_AUTO
                 or old.master_volume != 1.0
                 or old.music_volume != 0.7
@@ -2111,6 +2328,63 @@ class GameApp(ShowBase):
                 ui_text("draw_distance", "200 m")
                 saved({"draw_distance": 200.0})
 
+                # Graphics detail: Medium -> High -> Ultra -> Low -> Medium, applied at once.
+                press("arrow_down")
+                ui_text("graphics_detail", "Medium")
+                if self.streaming.lod_radius != 3 or abs(self.renderer.fog_far - 400.0) > 1e-6:
+                    raise RuntimeError(
+                        f"Default graphics detail is wrong: radius {self.streaming.lod_radius}, "
+                        f"fog far {self.renderer.fog_far}"
+                    )
+                press("arrow_right")
+                if self.settings.graphics_detail != GRAPHICS_HIGH:
+                    raise RuntimeError("Graphics detail did not change to High")
+                ui_text("graphics_detail", "High")
+                saved({"graphics_detail": GRAPHICS_HIGH})
+                if self.streaming.lod_radius != 5 or abs(self.renderer.fog_far - 600.0) > 1e-6:
+                    raise RuntimeError(
+                        f"High graphics detail did not apply: radius {self.streaming.lod_radius}, "
+                        f"fog far {self.renderer.fog_far}"
+                    )
+                if (
+                    self.renderer.fog is None
+                    or abs(self.renderer.fog.getLinearOpaquePoint()[1] - 600.0) > 1e-4
+                ):
+                    raise RuntimeError("High graphics detail did not reach the classic fog")
+                press("arrow_right")
+                if self.settings.graphics_detail != GRAPHICS_ULTRA:
+                    raise RuntimeError("Graphics detail did not change to Ultra")
+                ui_text("graphics_detail", "Ultra")
+                saved({"graphics_detail": GRAPHICS_ULTRA})
+                if self.streaming.lod_radius != 7 or abs(self.renderer.fog_far - 800.0) > 1e-6:
+                    raise RuntimeError(
+                        f"Ultra graphics detail did not apply: radius {self.streaming.lod_radius}, "
+                        f"fog far {self.renderer.fog_far}"
+                    )
+                press("arrow_right")
+                if self.settings.graphics_detail != GRAPHICS_LOW:
+                    raise RuntimeError("Graphics detail did not change to Low")
+                ui_text("graphics_detail", "Low")
+                saved({"graphics_detail": GRAPHICS_LOW})
+                stats = self.streaming.update(self.car.get_state().position)
+                if (
+                    self.streaming.lod_radius != 0
+                    or stats.lod_chunks != 0
+                    or abs(self.renderer.fog_far - 200.0) > 1e-6
+                ):
+                    raise RuntimeError(
+                        f"Low graphics detail did not turn the LOD ring off: radius "
+                        f"{self.streaming.lod_radius}, tiles {stats.lod_chunks}, fog far {self.renderer.fog_far}"
+                    )
+                press("arrow_right")
+                if self.settings.graphics_detail != GRAPHICS_MEDIUM:
+                    raise RuntimeError("Graphics detail did not wrap back to Medium")
+                ui_text("graphics_detail", "Medium")
+                saved({"graphics_detail": GRAPHICS_MEDIUM})
+                if self.streaming.lod_radius != 3 or abs(self.renderer.fog_far - 400.0) > 1e-6:
+                    raise RuntimeError("Graphics detail did not return to Medium")
+                self.streaming.preload_lod(self.car.get_state().position, timeout=5.0)
+
                 # Renderer: Auto -> Shader (GLSL) -> Classic (no shader) -> Auto, applied at once.
                 press("arrow_down")
                 ui_text("renderer", "Auto")
@@ -2234,6 +2508,7 @@ class GameApp(ShowBase):
                 self._apply_fps_cap()
                 self._apply_renderer()
                 self.streaming.preload(self.car.get_state().position)
+                self.streaming.preload_lod(self.car.get_state().position, timeout=5.0)
                 self.traffic.preload(
                     self.car.get_state().position, self.streaming.loaded_coords()
                 )
@@ -2245,7 +2520,7 @@ class GameApp(ShowBase):
         self._shell_test_info = {
             "settings_fields_round_tripped": len(fields(Settings)),
             "display_modes_checked": 3,
-            "settings_rows_checked": 8,
+            "settings_rows_checked": 9,
             "shell_states_checked": 4,
             "audio_sounds_loaded": self.audio.loaded,
         }
@@ -2973,6 +3248,11 @@ class GameApp(ShowBase):
             "renderer": self.renderer.mode,
             "renderer_requested": self.settings.renderer,
             "gl_version": list(self.renderer.gl_version),
+            "graphics_detail": self.settings.graphics_detail,
+            "lod_radius": self.streaming.lod_radius,
+            "lod_chunks": self.streaming.stats.lod_chunks,
+            "lod_visible": self.streaming.stats.lod_visible,
+            "fog_far": round(self.renderer.fog_far, 1),
             "scene_triangles": self.scene.triangles,
             "chunks_loaded": self.streaming.stats.loaded,
             "buildings_loaded": self.streaming.stats.buildings,
