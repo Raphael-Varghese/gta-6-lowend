@@ -206,7 +206,11 @@ person, not more geometry.
 
 Run [51630106058](https://github.com/Raphael-Varghese/gta-6-lowend/actions/runs/51630106058),
 commit `410227d`, on `windows-latest` with Python 3.12 and Panda3D 1.10.16. All
-steps passed; the job ran from 17:00:52 to 17:02:47 UTC (1 min 55 s).
+steps passed; the job ran from 17:00:52 to 17:02:47 UTC (1 min 55 s). The
+follow-up documentation commit `47bb909` rebuilt and checked the release again
+in run [51630715620](https://github.com/Raphael-Varghese/gta-6-lowend/actions/runs/51630715620);
+all steps passed there too (job 17:04:36 to 17:06:18 UTC), with 7 s for the
+Python self-test, 47 s for the EXE build, and 11 s for the EXE smoke test.
 
 | Step | Time (UTC) | Duration | Result |
 | --- | --- | --- | --- |
@@ -218,9 +222,14 @@ steps passed; the job ran from 17:00:52 to 17:02:47 UTC (1 min 55 s).
 - Release: <https://github.com/Raphael-Varghese/gta-6-lowend/releases/tag/v1.1.0>,
   name "v1.1.0 - Release 1.1: Shaders, Models, and Animation", tag `v1.1.0` on
   commit `410227d`, draft false, prerelease false.
-- Asset `GTA6LowEnd.exe`: 64,372,157 bytes, SHA-256
-  `0b6039c56d3dad0b899df8f4747412264ec091470961c6ea137c6f635ec96b56`. A range
-  request from the download URL answered HTTP 206 with `bytes 0-1/64372157`.
+- Asset `GTA6LowEnd.exe` is attached to the release. The workflow rebuilds it on
+  every push to `main` (documentation commits too), so its byte size and
+  SHA-256 change a little between rebuilds. Known builds: 64,372,157 bytes,
+  SHA-256 `0b6039c56d3dad0b899df8f4747412264ec091470961c6ea137c6f635ec96b56`
+  (run 51630106058) and 64,372,395 bytes, SHA-256
+  `ba771885dc2f0338ae665f810d2379b6e1ce930ab6d88f02ca438afd76edc57b`
+  (run 51630715620). A range request on the download URL answered HTTP 206 with
+  `bytes 0-99/64372395`.
 - What the EXE smoke test proves: the shaders are inside the single-file EXE,
   the frozen app finds them through `sys._MEIPASS` and
   `Filename.fromOsSpecific`, and Panda3D loads the GLSL text as a shader on
