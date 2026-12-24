@@ -12,7 +12,7 @@ from dataclasses import fields, replace
 from pathlib import Path
 
 from direct.showbase.ShowBase import ShowBase
-from panda3d.core import ClockObject, Vec3, WindowProperties, loadPrcFileData
+from panda3d.core import ClockObject, PGFrameStyle, Vec3, WindowProperties, loadPrcFileData
 
 from . import APP_NAME, __version__
 from .audio.engine import (
@@ -75,7 +75,23 @@ from .records import MAX_SCORE, Records, load_records, records_path, save_record
 from .render import vehicle_mesh
 from .render.car_visual import CarVisual
 from .render.fps import FpsCounter, add_fps_task
-from .render.hud import Hud
+from .render.hud import (
+    CONTROLS_LINE,
+    PANEL_WIDTH,
+    SPEED_PANEL_WIDTH,
+    WORST_CASE_FPS,
+    WORST_CASE_MISSION,
+    Hud,
+    text_width,
+)
+from .render.loading import (
+    BAR_FILL_WIDTH,
+    INITIAL_LOADING_STAGE,
+    LOADING_TIPS,
+    TIP_SCALE,
+    TITLE_SCALE,
+    LoadingScreen,
+)
 from .render.lighting import (
     FOG_COLOR,
     FRAGMENT_SHADER,
@@ -112,6 +128,7 @@ from .settings import (
     settings_path,
 )
 from .shell import (
+    LOADING,
     MENU,
     PAUSED,
     PLAYING,
@@ -177,7 +194,18 @@ class GameApp(ShowBase):
         self._mission_text_cache = ""
         self._fps_task = None
         self._accumulator = 0.0
-        self.shell = Shell(PLAYING if start_in_game else MENU)
+        self.shell = Shell(PLAYING if start_in_game else (MENU if self_test else LOADING))
+        # Startup loading screen: shown before the heavy build, then finished below.
+        self.loading = None
+        self.load_time_seconds = 0.0
+        self._loading_frame_error = False
+        self._loading_started = time.perf_counter()
+        if self.shell.state == LOADING:
+            self._apply_window_settings()
+            self._set_cursor_hidden(False)
+            self.loading = LoadingScreen(self)
+            self._pump_frame()
+            self._set_loading_stage("Lighting the city", 0.08)
         # Pick shader or classic mode before the scene is built; the sky turns the shader off on itself.
         self.renderer = SceneRenderer(
             self.render, self.settings.renderer, gl_version=detect_gl_version(self)
@@ -190,6 +218,7 @@ class GameApp(ShowBase):
         )
         self.scene.car_model.reparentTo(self.car.chassis)
         self.scene.car_model.setPos(0.0, 0.0, -self.car.tuning.rest_height)
+        self._set_loading_stage("Loading city blocks", 0.22)
         self.streaming = StreamingWorld(
             self.render,
             self.car.world,
@@ -201,11 +230,14 @@ class GameApp(ShowBase):
         self.renderer.set_fog_range(
             self.settings.draw_distance, self.streaming.lod_view_distance or None
         )
+        self._set_loading_stage("Building the distant skyline", 0.48)
         self.streaming.preload_lod(self.car.get_state().position)
+        self._set_loading_stage("Filling the streets", 0.78)
         self.traffic = TrafficSystem(self.render)
         self.traffic.preload(self.car.get_state().position, self.streaming.loaded_coords())
         self.pedestrians = PedestrianSystem(self.render)
         self.pedestrians.preload(self.car.get_state().position, self.streaming.loaded_coords())
+        self._set_loading_stage("Preparing audio and menus", 0.92)
         self.audio = AudioManager(
             self.loader,
             master_volume=self.settings.master_volume,
@@ -236,6 +268,16 @@ class GameApp(ShowBase):
             self._run_self_test()
             return
 
+        if self.loading is not None:
+            # Put the loading screen above the HUD, show 100%, then open the main menu.
+            self.hud.set_visible(False)
+            self.loading.bring_to_front()
+            self.loading.set_progress(1.0, "Ready to drive")
+            self._pump_frame()
+            self.load_time_seconds = time.perf_counter() - self._loading_started
+            self.shell.finish_loading()
+            self.loading.hide()
+
         self._apply_window_settings()
         self._apply_fps_cap()
         self._apply_audio_volumes()
@@ -260,6 +302,9 @@ class GameApp(ShowBase):
         audio = getattr(self, "audio", None)
         if audio is not None:
             audio.shutdown()
+        loading = getattr(self, "loading", None)
+        if loading is not None:
+            loading.destroy()
         menus = getattr(self, "menus", None)
         if menus is not None:
             menus.destroy()
@@ -288,6 +333,27 @@ class GameApp(ShowBase):
         except Exception:
             pass
         return None
+
+    # -- loading screen ----------------------------------------------------
+
+    def _set_loading_stage(self, stage: str, fraction: float) -> None:
+        """Update the startup loading screen and draw one frame."""
+        if self.loading is None:
+            return
+        self.loading.set_progress(fraction, stage)
+        self._pump_frame()
+
+    def _pump_frame(self) -> None:
+        """Draw one frame during startup so the loading screen is on screen."""
+        if self._self_test or self.win is None or self.graphicsEngine is None:
+            return
+        if self._loading_frame_error:
+            return
+        try:
+            self.graphicsEngine.renderFrame()
+        except Exception as exc:  # keep the game startable if a driver refuses early frames
+            self._loading_frame_error = True
+            print(f"Warning: could not draw the loading screen frame: {exc}")
 
     def _apply_window_settings(self) -> None:
         if self._self_test or self.win is None:
@@ -377,6 +443,8 @@ class GameApp(ShowBase):
 
     def _on_escape(self) -> None:
         state = self.shell.state
+        if state == LOADING:
+            return
         if state == SETTINGS:
             self._close_settings()
         elif state == PAUSED:
@@ -595,6 +663,7 @@ class GameApp(ShowBase):
         self._run_physics_self_test()
         self._run_shell_self_test()
         self._run_audio_hud_self_test()
+        self._run_ui_self_test()
         self._run_mission_self_test()
 
     def _run_render_self_test(self) -> None:
@@ -2814,6 +2883,228 @@ class GameApp(ShowBase):
             "road_lines": len(minimap.vertical_lines) + len(minimap.horizontal_lines),
             "traffic_dots": len(dots),
             "pedestrian_dots": len(pedestrian_dots),
+        }
+
+    def _run_ui_self_test(self) -> None:
+        """Check the loading screen, loading state, flat UI frames, and screen layout."""
+        # 1) Shell loading state: only finish_loading() leaves it, and only to the menu.
+        loading_shell = Shell(LOADING)
+        if loading_shell.state != LOADING:
+            raise RuntimeError("Shell did not start in the loading state")
+        for name in (
+            "start_game",
+            "pause",
+            "resume",
+            "open_settings",
+            "close_settings",
+            "to_menu",
+        ):
+            if getattr(loading_shell, name)():
+                raise RuntimeError(f"Shell.{name}() was allowed during the loading screen")
+        if not loading_shell.finish_loading() or loading_shell.state != MENU:
+            raise RuntimeError("finish_loading() did not open the main menu")
+        if loading_shell.finish_loading():
+            raise RuntimeError("finish_loading() was allowed twice")
+        if not loading_shell.start_game() or loading_shell.state != PLAYING:
+            raise RuntimeError("Play was blocked after loading finished")
+        if Shell().state != MENU or Shell("weird").state != MENU or Shell(PLAYING).state != PLAYING:
+            raise RuntimeError("Shell start state fallback is wrong")
+
+        # Every colored frame, pill, highlight, and bar must use TFlat; relief=None draws nothing.
+        flat_count = 0
+        problems: list[str] = []
+
+        def check_flat(widget, label: str) -> None:
+            nonlocal flat_count
+            styles = getattr(widget, "frameStyle", None)
+            if styles is None:
+                return
+            for style in styles:
+                if style.getColor()[3] > 0.01:
+                    flat_count += 1
+                    if style.getType() != PGFrameStyle.TFlat:
+                        problems.append(f"{label}:{widget.getName()}")
+                        break
+
+        # 2) Loading screen: bar fill, percent, stage, tip rotation, show/hide, destroy.
+        probe = LoadingScreen(self)
+        try:
+            if probe.root.isHidden() or not probe.visible:
+                raise RuntimeError("A new loading screen is hidden")
+            if probe.fraction != 0.0 or probe.percent_text.getText() != "0%" or probe.fill_width != 0.0:
+                raise RuntimeError("A new loading screen does not start at 0%")
+            if probe.stage_text.getText() != INITIAL_LOADING_STAGE or probe.tip_index != 0:
+                raise RuntimeError("A new loading screen does not show the first stage and tip")
+            if not probe.fill_cap.isHidden():
+                raise RuntimeError("The bar cap shows at 0%")
+            check_flat(probe.root, "loading")
+            for frame in probe._frames:
+                check_flat(frame, "loading")
+            probe.set_progress(0.5, "Loading city blocks")
+            if abs(probe.fill_width - BAR_FILL_WIDTH * 0.5) > 1e-6:
+                raise RuntimeError(f"Half progress fills the bar to {probe.fill_width}")
+            if probe.percent_text.getText() != "50%" or probe.stage_text.getText() != "Loading city blocks":
+                raise RuntimeError("Half progress did not update the percent and stage lines")
+            if probe.tip_index != 1 or probe.tip_text.getText() != f"TIP  {LOADING_TIPS[1]}":
+                raise RuntimeError("A new stage did not rotate the loading tip")
+            if probe.fill_cap.isHidden():
+                raise RuntimeError("The bar cap is hidden at half progress")
+            cap_x1 = probe.fill_cap["frameSize"][1]
+            if abs(cap_x1 - (-0.62 + BAR_FILL_WIDTH * 0.5)) > 1e-6:
+                raise RuntimeError("The bar cap is not at the end of the fill")
+            probe.set_progress(0.6, "Loading city blocks")
+            if probe.tip_index != 1:
+                raise RuntimeError("The loading tip changed without a new stage")
+            probe.set_progress(2.0, "Ready to drive")
+            if probe.fraction != 1.0 or probe.percent_text.getText() != "100%":
+                raise RuntimeError("Progress above 1 did not clamp to 100%")
+            if abs(probe.fill_width - BAR_FILL_WIDTH) > 1e-6:
+                raise RuntimeError("Full progress does not fill the whole bar")
+            if probe.tip_index != 2:
+                raise RuntimeError("The loading tip did not advance on the next stage")
+            for bad in ("abc", -3.0, float("nan"), float("inf")):
+                probe.set_progress(bad, None)
+            if probe.fraction != 0.0 or probe.percent_text.getText() != "0%":
+                raise RuntimeError("Bad progress values did not clamp to 0%")
+            if not probe.fill_cap.isHidden():
+                raise RuntimeError("The bar cap stayed on at 0%")
+            probe.hide()
+            if probe.visible or not probe.root.isHidden():
+                raise RuntimeError("hide() did not hide the loading screen")
+            probe.show()
+            if not probe.visible:
+                raise RuntimeError("show() did not show the loading screen")
+            probe.bring_to_front()
+        finally:
+            probe.destroy()
+
+        # 3) Menus: flat frames, visible overlay and accent rule, rows fit their screens.
+        hud = self.hud
+        screens = (
+            ("main", self.menus.main_screen),
+            ("pause", self.menus.pause_screen),
+            ("settings", self.menus.settings_screen),
+        )
+        for name, screen in screens:
+            check_flat(screen.root, name)
+            check_flat(screen.accent, name)
+            if screen.root["frameColor"][3] < 0.8:
+                raise RuntimeError(f"The {name} menu overlay is too see-through")
+            if screen.accent.frameStyle[0].getType() != PGFrameStyle.TFlat:
+                raise RuntimeError(f"The {name} menu accent rule is not a flat frame")
+            for row in screen.rows:
+                check_flat(row.highlight, name)
+                if row.spec.kind == "action":
+                    check_flat(row.button, name)
+                    if row.button["frameColor"][0][3] < 0.5:
+                        raise RuntimeError(f"The {name} action button {row.spec.name!r} has no pill")
+                else:
+                    check_flat(row.left, name)
+                    check_flat(row.value_button, name)
+                    check_flat(row.right, name)
+                    if row.value_button["frameColor"][0][3] < 0.5:
+                        raise RuntimeError(f"The {name} value box {row.spec.name!r} has no pill")
+            ys = screen.row_ys
+            if len(ys) != len(screen.rows) or not ys:
+                raise RuntimeError(f"The {name} menu row list is wrong")
+            top = max(ys) + 0.06
+            bottom = min(ys) - 0.06
+            if top >= screen.accent_z - 0.015 or bottom <= screen.footer_z + 0.05:
+                raise RuntimeError(
+                    f"The {name} rows do not fit between the title rule and the footer: "
+                    f"top {top:.3f}, bottom {bottom:.3f}"
+                )
+
+        # Settings choice rows: labels clear the arrows, values stay inside the row.
+        settings_screen = self.menus.settings_screen
+        settings_screen.refresh()
+        max_value_half = 0.0
+        for row in settings_screen.rows:
+            if row.spec.kind != "choice":
+                continue
+            if len(row.spec.label) > 0 and row.spec.label:
+                label_width = text_width(row.spec.label, 0.057)
+                if -0.80 + label_width > -0.14:
+                    raise RuntimeError(
+                        f"The settings label {row.spec.label!r} overlaps the left arrow"
+                    )
+            half = max(abs(row.value_button.bounds[0]), abs(row.value_button.bounds[1])) * 0.060
+            max_value_half = max(max_value_half, half)
+            if half > 0.25:
+                raise RuntimeError(
+                    f"The settings value {row.spec.name!r} is too wide for its row: {half:.3f}"
+                )
+
+        # 4) HUD: flat panels, fit checks on the longest lines, show/hide with panels.
+        for node in hud._nodes:
+            check_flat(node, "hud")
+        minimap = hud.minimap
+        for frame in (
+            [minimap.root, minimap.player_marker, minimap.target_dot]
+            + list(minimap.vertical_lines)
+            + list(minimap.horizontal_lines)
+            + list(minimap.traffic_dots)
+            + list(minimap.pedestrian_dots)
+        ):
+            check_flat(frame, "minimap")
+        if problems:
+            raise RuntimeError(f"UI frames do not use flat relief: {problems[:4]}")
+        if flat_count < 40:
+            raise RuntimeError(f"Too few visible UI frames were checked: {flat_count}")
+
+        hud.set_world_stats(self.streaming.stats)
+        inner = PANEL_WIDTH - 0.07
+        world_width = text_width(hud.world_text.getText(), 0.028)
+        if world_width > inner:
+            raise RuntimeError(f"The HUD world line is too wide: {world_width:.3f} > {inner:.3f}")
+        title_width = text_width(hud.title_text.getText(), 0.042)
+        fps_width = text_width(WORST_CASE_FPS, 0.040)
+        if title_width + fps_width + 0.07 > inner:
+            raise RuntimeError("The HUD title and FPS lines overlap")
+        for label, sample in (
+            ("mission", WORST_CASE_MISSION),
+            ("radio", "Radio: Neon 84  (N: next station)"),
+        ):
+            width = text_width(sample, 0.034)
+            if width > inner:
+                raise RuntimeError(f"The HUD {label} line is too wide: {width:.3f} > {inner:.3f}")
+        speed_width = text_width("120 km/h", 0.14)
+        if speed_width > SPEED_PANEL_WIDTH - 0.075:
+            raise RuntimeError(f"The HUD speed readout is too wide: {speed_width:.3f}")
+        controls_width = text_width(CONTROLS_LINE, hud.controls_scale)
+        if controls_width > hud.controls_bar_width - 0.04:
+            raise RuntimeError(
+                f"The HUD controls line does not fit its bar: {controls_width:.3f} > "
+                f"{hud.controls_bar_width - 0.04:.3f}"
+            )
+        if hud.controls_text.getText() != CONTROLS_LINE:
+            raise RuntimeError("The HUD controls line text is wrong")
+        if f"v{__version__}" not in hud.title_text.getText():
+            raise RuntimeError("The HUD title has no version")
+        max_tip = max(text_width(f"TIP  {tip}", TIP_SCALE) for tip in LOADING_TIPS)
+        max_title = max(text_width(APP_NAME.upper(), TITLE_SCALE), max_tip)
+        if max_title > 3.0:
+            raise RuntimeError(f"The loading screen text is too wide: {max_title:.3f}")
+
+        hud.set_visible(False)
+        if any(not frame.isHidden() for frame in hud.panel_frames):
+            raise RuntimeError("A HUD panel stayed visible while the HUD was hidden")
+        if not hud.controls_text.isHidden() or not minimap.root.isHidden():
+            raise RuntimeError("HUD pieces stayed visible while the HUD was hidden")
+        hud.set_visible(True)
+        if any(frame.isHidden() for frame in hud.panel_frames) or hud.controls_text.isHidden():
+            raise RuntimeError("HUD panels stayed hidden while the HUD was shown")
+        self.menus.hide_all()
+
+        self._ui_test_info = {
+            "loading_tips": len(LOADING_TIPS),
+            "loading_stages_checked": 4,
+            "flat_frames_checked": flat_count,
+            "hud_panels": len(hud.panel_frames),
+            "menu_rows_checked": sum(len(screen.rows) for _, screen in screens),
+            "controls_scale": round(hud.controls_scale, 4),
+            "max_loading_text_width": round(max_title, 3),
+            "max_settings_value_half": round(max_value_half, 3),
         }
 
     def _run_mission_self_test(self) -> None:

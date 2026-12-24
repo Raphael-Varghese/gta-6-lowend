@@ -1,110 +1,178 @@
-"""2D overlay: title line, controls, FPS, world counts, mission, radio, speed, and map."""
+"""2D overlay: status, mission, radio, speed, controls bar, and minimap.
+
+Panels are flat DirectFrames (PGFrameStyle.TFlat) with a thin pink border and
+a gold side strip, matching the minimap. `fps_text` is updated by the FPS
+counter task; the game loop updates the other lines.
+"""
 
 from __future__ import annotations
 
+from direct.gui.DirectGui import DirectFrame
 from direct.gui.OnscreenText import OnscreenText
-from panda3d.core import TextNode
+from panda3d.core import PGFrameStyle, TextNode
 
-from .. import APP_NAME, __stage__, __version__
+from .. import APP_NAME, __version__
 from ..vehicle.car import speed_kmh
-from .minimap import Minimap
+from .minimap import BACKGROUND_COLOR, BORDER_COLOR, MAP_CENTER, MAP_HALF, Minimap
 
 CONTROLS_LINE = (
-    "W/S or Up/Down: throttle and brake/reverse    A/D or Left/Right: steer    "
-    "Space: handbrake    R: reset    M: delivery    N: radio    Esc: pause"
+    "W/S: throttle & brake   A/D: steer   Space: handbrake   R: reset   "
+    "M: delivery   N: radio   Esc: pause"
 )
+
+FLAT = PGFrameStyle.TFlat
+PANEL_BG = BACKGROUND_COLOR
+PANEL_BORDER = BORDER_COLOR
+ACCENT_COLOR = (1.0, 0.80, 0.44, 0.95)
+TITLE_COLOR = (1.0, 0.78, 0.88, 1.0)
+TEXT_COLOR = (0.94, 0.95, 1.0, 1.0)
+WORLD_COLOR = (0.80, 0.90, 1.0, 1.0)
+DIM_COLOR = (0.66, 0.70, 0.86, 1.0)
+FPS_COLOR = (0.72, 1.0, 0.80, 1.0)
+GOLD_COLOR = (1.0, 0.92, 0.72, 1.0)
+CYAN_COLOR = (0.72, 0.96, 0.96, 1.0)
+LAVENDER_COLOR = (0.82, 0.80, 1.0, 1.0)
+SHADOW = (0.0, 0.0, 0.0, 0.7)
+BORDER = 0.005
+
+# Layout in aspect2d units. The left edge follows the window aspect ratio, so
+# the panels stay on screen at 16:9, 16:10, and 4:3.
+SIDE_MARGIN = 0.04
+PANEL_WIDTH = 1.36
+SPEED_PANEL_WIDTH = 0.74
+INFO_PANEL_Z = (0.725, 0.985)
+MISSION_PANEL_Z = (0.445, 0.700)
+SPEED_PANEL_Z = (-0.905, -0.595)
+CONTROLS_BAR_Z = (-0.987, -0.923)
+MAX_CONTROLS_SCALE = 0.030
+MIN_CONTROLS_SCALE = 0.016
+WORST_CASE_MISSION = "Delivery: drop off   Time: 60 s   Cash: $999   Best: $9999"
+WORST_CASE_FPS = "FPS: 120   frame: 8.3 ms"
+
+
+def text_width(text: str, scale: float) -> float:
+    """Width of one line of default-font text in aspect2d units."""
+    node = TextNode("hud-measure")
+    node.setText(text)
+    return node.getWidth() * scale
 
 
 class Hud:
-    """Text overlay. `fps_text` is updated by the FPS counter task."""
+    """Panels and text for driving. `fps_text` is updated by the FPS counter task."""
 
     def __init__(self, showbase) -> None:
-        font_args = {"align": TextNode.ALeft, "shadow": (0, 0, 0, 0.6)}
-        self._nodes = []
-        self._nodes.append(
-            OnscreenText(
-                text=f"{APP_NAME} v{__version__} - {__stage__}",
-                pos=(0.04, -0.05),
-                scale=0.042,
-                fg=(1.0, 0.80, 0.88, 1.0),
-                parent=showbase.a2dTopLeft,
-                **font_args,
+        aspect = max(float(showbase.getAspectRatio()), 1.2)
+        left = -aspect + SIDE_MARGIN
+        right = left + PANEL_WIDTH
+        speed_right = left + SPEED_PANEL_WIDTH
+        self._nodes: list = []
+        self.panel_frames: list[DirectFrame] = []
+
+        def add(node):
+            self._nodes.append(node)
+            return node
+
+        def panel(x0: float, x1: float, z0: float, z1: float) -> None:
+            add(
+                DirectFrame(
+                    parent=showbase.aspect2d,
+                    frameColor=PANEL_BORDER,
+                    frameSize=(x0 - BORDER, x1 + BORDER, z0 - BORDER, z1 + BORDER),
+                    relief=FLAT,
+                )
+            )
+            add(
+                DirectFrame(
+                    parent=showbase.aspect2d,
+                    frameColor=PANEL_BG,
+                    frameSize=(x0, x1, z0, z1),
+                    relief=FLAT,
+                )
+            )
+            self.panel_frames.append(
+                add(
+                    DirectFrame(
+                        parent=showbase.aspect2d,
+                        frameColor=ACCENT_COLOR,
+                        frameSize=(x0 + 0.012, x0 + 0.020, z0 + 0.030, z1 - 0.030),
+                        relief=FLAT,
+                    )
+                )
+            )
+
+        def text(value, x, z, scale, color, align=TextNode.ALeft):
+            return add(
+                OnscreenText(
+                    text=value,
+                    pos=(x, z),
+                    scale=scale,
+                    fg=color,
+                    align=align,
+                    shadow=SHADOW,
+                    parent=showbase.aspect2d,
+                )
+            )
+
+        # Top-left status panel.
+        panel(left, right, *INFO_PANEL_Z)
+        self.title_text = text(
+            f"{APP_NAME.upper()}  v{__version__}", left + 0.045, 0.945, 0.042, TITLE_COLOR
+        )
+        self.fps_text = text(
+            "FPS: --", right - 0.025, 0.945, 0.040, FPS_COLOR, align=TextNode.ARight
+        )
+        self.world_text = text("Chunks: --", left + 0.045, 0.887, 0.028, WORLD_COLOR)
+        self.traffic_text = text("Traffic: -- cars", left + 0.045, 0.830, 0.034, GOLD_COLOR)
+        self.pedestrian_text = text("Pedestrians: --", left + 0.045, 0.770, 0.034, CYAN_COLOR)
+
+        # Delivery and radio panel.
+        panel(left, right, *MISSION_PANEL_Z)
+        self.mission_text = text(
+            "Delivery: press M to start   Best: $0", left + 0.045, 0.632, 0.034, GOLD_COLOR
+        )
+        self.radio_text = text("Radio: --", left + 0.045, 0.528, 0.034, LAVENDER_COLOR)
+
+        # Speed panel in the bottom-left corner.
+        panel(left, speed_right, *SPEED_PANEL_Z)
+        text("SPEED", left + 0.045, -0.648, 0.028, DIM_COLOR)
+        self.speed_text = text("0 km/h", left + 0.045, -0.805, 0.14, TEXT_COLOR)
+
+        # Controls strip at the bottom, between the speed panel and the minimap.
+        minimap_left = MAP_CENTER[0] - MAP_HALF - 0.008
+        bar_x0 = speed_right + 0.02
+        bar_x1 = minimap_left - 0.02
+        bar_z0, bar_z1 = CONTROLS_BAR_Z
+        self.controls_bar_width = bar_x1 - bar_x0
+        add(
+            DirectFrame(
+                parent=showbase.aspect2d,
+                frameColor=PANEL_BORDER,
+                frameSize=(bar_x0 - BORDER, bar_x1 + BORDER, bar_z0 - BORDER, bar_z1 + BORDER),
+                relief=FLAT,
             )
         )
-        self._nodes.append(
-            OnscreenText(
-                text=CONTROLS_LINE,
-                pos=(0.04, -0.105),
-                scale=0.030,
-                fg=(0.90, 0.94, 1.0, 1.0),
-                parent=showbase.a2dTopLeft,
-                **font_args,
+        add(
+            DirectFrame(
+                parent=showbase.aspect2d,
+                frameColor=PANEL_BG,
+                frameSize=(bar_x0, bar_x1, bar_z0, bar_z1),
+                relief=FLAT,
             )
         )
-        self.fps_text = OnscreenText(
-            text="FPS: --",
-            pos=(0.04, -0.165),
-            scale=0.050,
-            fg=(0.75, 1.0, 0.80, 1.0),
-            parent=showbase.a2dTopLeft,
-            **font_args,
+        raw_width = max(text_width(CONTROLS_LINE, 1.0), 1e-6)
+        self.controls_scale = min(
+            MAX_CONTROLS_SCALE,
+            max(MIN_CONTROLS_SCALE, (self.controls_bar_width - 0.06) / raw_width),
         )
-        self._nodes.append(self.fps_text)
-        self.world_text = OnscreenText(
-            text="Chunks: --",
-            pos=(0.04, -0.222),
-            scale=0.040,
-            fg=(0.80, 0.90, 1.0, 1.0),
-            parent=showbase.a2dTopLeft,
-            **font_args,
+        self.controls_text = text(
+            CONTROLS_LINE,
+            (bar_x0 + bar_x1) / 2.0,
+            (bar_z0 + bar_z1) / 2.0 - 0.010,
+            self.controls_scale,
+            TEXT_COLOR,
+            align=TextNode.ACenter,
         )
-        self._nodes.append(self.world_text)
-        self.traffic_text = OnscreenText(
-            text="Traffic: -- cars",
-            pos=(0.04, -0.279),
-            scale=0.040,
-            fg=(1.0, 0.92, 0.72, 1.0),
-            parent=showbase.a2dTopLeft,
-            **font_args,
-        )
-        self._nodes.append(self.traffic_text)
-        self.pedestrian_text = OnscreenText(
-            text="Pedestrians: --",
-            pos=(0.04, -0.336),
-            scale=0.040,
-            fg=(0.72, 0.96, 0.96, 1.0),
-            parent=showbase.a2dTopLeft,
-            **font_args,
-        )
-        self._nodes.append(self.pedestrian_text)
-        self.mission_text = OnscreenText(
-            text="Delivery: press M to start   Best: $0",
-            pos=(0.04, -0.393),
-            scale=0.040,
-            fg=(1.0, 0.92, 0.72, 1.0),
-            parent=showbase.a2dTopLeft,
-            **font_args,
-        )
-        self._nodes.append(self.mission_text)
-        self.radio_text = OnscreenText(
-            text="Radio: --",
-            pos=(0.04, -0.450),
-            scale=0.040,
-            fg=(0.80, 0.78, 1.0, 1.0),
-            parent=showbase.a2dTopLeft,
-            **font_args,
-        )
-        self._nodes.append(self.radio_text)
-        self.speed_text = OnscreenText(
-            text="0 km/h",
-            pos=(0.06, 0.08),
-            scale=0.11,
-            fg=(1.0, 1.0, 1.0, 1.0),
-            shadow=(0, 0, 0, 0.6),
-            align=TextNode.ALeft,
-            parent=showbase.a2dBottomLeft,
-        )
-        self._nodes.append(self.speed_text)
+
         self.minimap = Minimap(showbase)
 
     def set_visible(self, visible: bool) -> None:
@@ -147,12 +215,10 @@ class Hud:
         """Show the number of pedestrians in the world."""
         self.pedestrian_text.setText(f"Pedestrians: {count}")
 
-
     def set_world_stats(self, stats) -> None:
-        """Show chunk streaming counts, LOD tiles, and the car's current chunk."""
+        """Show chunk streaming counts, LOD tiles, buildings, and the car's chunk."""
         ci, cj = stats.center_chunk
         self.world_text.setText(
-            f"Chunks: {stats.loaded} ({stats.near} near / {stats.far} far, "
-            f"{stats.hidden} culled)   LOD: {stats.lod_visible} tiles   "
-            f"Buildings: {stats.buildings}   chunk ({ci}, {cj})"
+            f"Chunks {stats.loaded} ({stats.near} near, {stats.far} far, {stats.hidden} culled)"
+            f" | LOD {stats.lod_visible} | Bldgs {stats.buildings} | cell ({ci},{cj})"
         )

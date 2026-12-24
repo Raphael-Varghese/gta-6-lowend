@@ -12,10 +12,13 @@ import math
 
 from direct.gui.DirectGui import DirectFrame
 from direct.gui.OnscreenText import OnscreenText
-from panda3d.core import TextNode
+from panda3d.core import PGFrameStyle, TextNode
 
 from ..traffic.road_graph import ROAD_HALF_WIDTH, ROAD_SPACING
 
+# Flat frames only draw when the relief is TFlat; relief=None draws no frame at all.
+FLAT = PGFrameStyle.TFlat
+MAP_CENTER = (0.78, -0.78)  # centre of the map square in aspect2d units
 MAP_HALF = 0.19  # half size of the map square in aspect2d units
 MAP_RANGE = 130.0  # metres from the centre to each edge
 MAP_SCALE = MAP_HALF / MAP_RANGE
@@ -48,7 +51,7 @@ def _frame(parent, frame_color, frame_size, pos=(0.0, 0.0)):
         frameColor=frame_color,
         frameSize=frame_size,
         pos=(pos[0], 0.02, pos[1]),
-        relief=None,
+        relief=FLAT,
     )
 
 
@@ -65,8 +68,8 @@ class Minimap:
             parent=showbase.aspect2d,
             frameColor=(0.0, 0.0, 0.0, 0.0),
             frameSize=(0.0, 0.0, 0.0, 0.0),
-            pos=(0.78, 0.0, -0.78),
-            relief=None,
+            pos=(MAP_CENTER[0], 0.0, MAP_CENTER[1]),
+            relief=FLAT,
         )
         # Border is slightly larger than the background, so it shows as an edge.
         edge = MAP_HALF + 0.008
@@ -124,7 +127,7 @@ class Minimap:
             frameColor=(0.0, 0.0, 0.0, 0.0),
             frameSize=(0.0, 0.0, 0.0, 0.0),
             pos=(0.0, 0.03, 0.0),
-            relief=None,
+            relief=FLAT,
         )
         _frame(
             self.player_marker,

@@ -87,37 +87,38 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.tag || steps.version.outputs.tag }}
-          name: "v${{ steps.version.outputs.version }} - Release 1.2: Open World LOD, Graphics Detail, and More Cars"
+          name: "v${{ steps.version.outputs.version }} - Release 1.3: Loading Screen and Interface Redesign"
           body: |
             ## GTA 6 Low-End v${{ steps.version.outputs.version }}
 
-            Version 1.2.0 extends the open world with a Distant Horizons style LOD ring, a Graphics detail setting, and more traffic car styles. It needs no PBR, no textures, and no normal maps.
+            Version 1.3.0 builds the interface: a full-screen startup loading screen, a redesigned HUD with panels, restyled menus with pill buttons, and a fix that makes every flat UI panel draw. It needs no UI image files, no extra fonts, and no textures.
 
-            **Distant LOD ring and culling**
-            - Every 100 m chunk has a cheap far tile: road strips, a block pad, and one flat box per building (84 to 120 triangles, about 1/20 of the detailed mesh, same seed, so the skyline matches the city you reach).
-            - A second background thread builds tiles; at most 2 attach per frame. A tile shows only when its detailed chunk is missing or hidden by draw distance, so there are no holes and no overlap. Tiles outside the ring unload as the car moves.
-            - Panda3D's built-in view-frustum culling skips chunks and tiles behind the camera. The chunk under the car and chunks leaving the 3x3 near grid are swapped between the detailed mesh and the LOD tile without gaps.
-            - Fog starts at 35% of the draw distance and is full at the far edge of the LOD ring (Medium 400 m, High 600 m, Ultra 800 m); Low keeps fog at the draw distance.
-            - Bullet colliders still belong only to loaded near chunks (sidewalks, buildings, lamp posts) and are removed with the chunk. LOD tiles are visual only and add no rigid bodies.
+            **Loading screen**
+            - The game opens on a full-screen loading screen with the title, version, a pink progress bar with a gold leading edge, the current build stage, a percentage, and a rotating tip.
+            - Seven real build stages: starting the engine, lighting the city, loading city blocks, building the distant skyline, filling the streets, preparing audio and menus, and ready to drive. The app draws one frame after each stage, then closes the screen and shows the main menu.
+            - The shell has a new loading state. Only `finish_loading()` leaves it, and only to the main menu. Esc and game actions do nothing while loading is active.
 
-            **Graphics detail setting**
-            - New Graphics detail row in Settings (Low, Medium, High, Ultra) with arrows and mouse clicks, applied at once and saved.
-            - Low: ring off. Medium (default): 3-chunk radius, 49 tiles, 40 shown. High: radius 5, 121 tiles, 112 shown. Ultra: radius 7, 225 tiles, 216 shown. Old settings files get Medium.
+            **Redesigned HUD**
+            - Top-left status panel: title and version, FPS and frame time, chunk and LOD counts, buildings, cell, traffic count, and pedestrian count.
+            - Delivery and radio panel below it; speed panel in the bottom-left corner; controls strip along the bottom between the speed panel and the minimap; minimap in the bottom-right corner.
+            - Dark blue panels with a pink border and a gold side strip. The left edge of the HUD follows the window aspect ratio (4:3, 16:10, 16:9), and the controls text scale follows the space between the speed panel and the minimap.
 
-            **More car models**
-            - Traffic now uses six lofted body styles: sedan (722 triangles), hatchback (740), van (740), pickup (766), SUV (776), and sports coupe (872), in 12 paint colours (72 combinations).
-            - These are procedural low-poly models. 500 licensed real car models are not included (see `docs/planning/openworld-notes.md`).
+            **Restyled menus**
+            - Main menu, pause menu, and settings sit on a dark overlay that dims the live scene. Each screen has a title, gold accent rule, subtitle, pill-shaped action buttons with pink pressed and rollover states, a pink focus band for the keyboard row, and a footer hint line. The main menu adds a fan-project note.
+            - Settings rows show the value in a gold-text pill between two arrow buttons.
+
+            **Flat-frame fix**
+            - Earlier versions created DirectFrames and DirectButtons with `relief=None`, which draws no frame at all in Panda3D. That made the menu overlay, minimap background, border, roads, dots, row highlight bands, and button backgrounds invisible. Version 1.3.0 uses `PGFrameStyle.TFlat` for every colored frame, and the self-test proves it.
 
             **Everything from earlier versions**
-            - GLSL 1.20 scene shader with automatic classic fallback, sunset sky dome, detailed player car with animated wheels and body tilt, jointed pedestrians with walk, hurry, and idle animation, seeded procedural city, lane-following traffic, delivery runs, two radio stations, engine sound, HUD, menus, and settings.
+            - Distant Horizons style LOD ring and culling, Graphics detail setting (Low, Medium, High, Ultra), six traffic car styles in 12 colours, GLSL 1.20 scene shader with automatic classic fallback, sunset sky dome, animated cars and people, seeded procedural city, lane-following traffic, delivery runs, two radio stations, engine sound, and settings.
 
-            **Self-test and benchmark**
-            - `--self-test` now also checks the LOD tiles (light, deterministic, inside their chunk cell, no colliders), ring counts for radii 0, 3, and 5, tile hand-off when chunks leave or enter the near grid, distance-cull fill, a 10.8 km LOD leak check, all six car styles, the Graphics detail row in the real settings screen, and the new fog ranges. Returns exit code 0 on success with no window and a silent audio backend.
-            - `--benchmark` now also records `graphics_detail`, `lod_radius`, `lod_chunks`, `lod_visible`, and `fog_far`. `--version` prints the version.
+            **Self-test**
+            - `--self-test` now also checks the loading state transitions, the loading screen (bar fill, percent, stage, tip rotation, bad progress clamping, show/hide, bring-to-front), that every visible UI frame uses flat relief, that menu rows fit between the title rule and the footer, that settings labels and values clear the arrows, that HUD lines fit their panels with worst-case text, and that HUD panels hide and show with the rest of the HUD. Returns exit code 0 on success with no window and a silent audio backend.
 
-            **Not verified in this build:** no shader compile or draw on a real GPU, no visual look check, and no target-laptop frame-time measurement were done. Draw calls rise with Graphics detail (40, 112, or 216 extra tiles); use `--benchmark 30` at each level to measure frame time.
+            **Not verified in this build:** no window was opened on a real GPU during development or on the Windows runner, so the loading screen, menus, HUD panels, and minimap were not seen on screen, and no frame time was measured on the target laptop. Check the look on your own machine (see the test steps below).
 
-            **Not in this build:** AI/neural rendering for realism, 500 real car models, police, traffic or pedestrian collisions, more mission types, and traffic or pedestrian sounds.
+            **Not in this build:** AI/neural rendering, 500 real car models, police, traffic or pedestrian collisions, more mission types, and traffic or pedestrian sounds.
 
             The attached `GTA6LowEnd.exe` is a single-file Windows executable built with PyInstaller and Panda3D.
           files: dist/GTA6LowEnd.exe

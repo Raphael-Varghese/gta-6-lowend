@@ -21,6 +21,7 @@ These are not files under `assets/`, but are built at run time by this project's
 - City blocks: colored boxes built at run time with `make_boxes` in `vice_city/render/shapes.py`.
 - Traffic cars: six body styles (sedan 722 triangles, hatchback 740, van 740, pickup 766, SUV 776, sports 872) built from pure triangle data in `vice_city/render/vehicle_mesh.py` and turned into scene nodes in `vice_city/render/models.py`. Twelve paint colours (72 combinations) are listed in `vice_city/traffic/spawner.py`.
 - Distant LOD tiles: one light mesh per 100 m chunk (road strips, a block pad, and one flat box per building or plaza; 84 to 120 triangles) built from `vice_city/world/lod.py` with `make_boxes`. No textures, no colliders.
+- Interface: no image files and no extra fonts. The loading screen, HUD panels, minimap frames, menu overlays, highlight bands, and button pills are flat colored DirectFrames and DirectButtons drawn with `PGFrameStyle.TFlat` in `vice_city/render/loading.py`, `vice_city/render/hud.py`, `vice_city/render/minimap.py`, and `vice_city/ui/menus.py`. All text uses Panda3D's built-in default font.
 - Pedestrians: articulated 9-part figures (17 boxes, 204 triangles) built with `make_boxes` in `vice_city/pedestrians/rig.py`; colors are in `vice_city/pedestrians/system.py`; walk, hurry, and idle pose curves are in `vice_city/pedestrians/anim.py`.
 - Minimap: DirectGUI frames and an on-screen "N" text in `vice_city/render/minimap.py`.
 - Mission marker: a dotted ring and a floating beacon built with `make_boxes` in `vice_city/render/markers.py`.

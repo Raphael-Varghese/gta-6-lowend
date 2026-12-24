@@ -7,10 +7,10 @@ from panda3d.core import ClockObject, WindowProperties
 from .settings import (
     DISPLAY_BORDERLESS,
     DISPLAY_FULLSCREEN,
-    DISPLAY_WINDOWED,
     Settings,
 )
 
+LOADING = "loading"
 MENU = "menu"
 PLAYING = "playing"
 PAUSED = "paused"
@@ -18,11 +18,18 @@ SETTINGS = "settings"
 
 
 class Shell:
-    """Small state machine for the main menu, play, pause, and settings screens."""
+    """Small state machine for loading, the main menu, play, pause, and settings."""
 
     def __init__(self, start_state: str = MENU) -> None:
-        self.state = start_state if start_state in (MENU, PLAYING) else MENU
+        self.state = start_state if start_state in (LOADING, MENU, PLAYING) else MENU
         self.settings_parent = MENU  # screen that opened the settings screen
+
+    def finish_loading(self) -> bool:
+        """Close the startup loading screen and show the main menu."""
+        if self.state != LOADING:
+            return False
+        self.state = MENU
+        return True
 
     def start_game(self) -> bool:
         """Start the game from the main menu."""

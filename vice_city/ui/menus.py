@@ -1,9 +1,13 @@
 """DirectGUI screens for the main menu, pause menu, and settings.
 
-Each screen is a small list of rows. Mouse users click buttons and arrows;
-keyboard users move with Up/Down, change choices with Left/Right, and choose
-with Enter or Space. The settings rows change the shared Settings object
-through callbacks, so a change takes effect and is saved at once.
+Each screen is a small list of rows drawn over a dark full-screen overlay.
+Mouse users click buttons and arrows; keyboard users move with Up/Down, change
+choices with Left/Right, and choose with Enter or Space. The settings rows
+change the shared Settings object through callbacks, so a change takes effect
+and is saved at once.
+
+All colored panels and buttons use PGFrameStyle.TFlat, because relief=None
+draws no frame at all in Panda3D.
 """
 
 from __future__ import annotations
@@ -13,7 +17,7 @@ from typing import Callable, Mapping
 
 from direct.gui.DirectGui import DirectButton, DirectFrame
 from direct.gui.OnscreenText import OnscreenText
-from panda3d.core import TextNode
+from panda3d.core import PGFrameStyle, TextNode
 
 from .. import APP_NAME, __version__
 from ..settings import (
@@ -32,13 +36,40 @@ from ..settings import (
 )
 from ..shell import MENU, PAUSED, SETTINGS
 
+FLAT = PGFrameStyle.TFlat
+
 TEXT_COLOR = (0.95, 0.93, 0.98, 1.0)
 TITLE_COLOR = (1.0, 0.78, 0.88, 1.0)
 DIM_COLOR = (0.72, 0.72, 0.84, 1.0)
+NOTE_COLOR = (0.55, 0.55, 0.72, 1.0)
 SUBTITLE_COLOR = (0.86, 0.90, 1.0, 1.0)
 SHADOW = (0.0, 0.0, 0.0, 0.7)
-OVERLAY_COLOR = (0.035, 0.025, 0.07, 0.86)
-FOCUS_COLOR = (0.92, 0.40, 0.62, 0.30)
+OVERLAY_COLOR = (0.035, 0.025, 0.07, 0.84)
+FOCUS_COLOR = (0.92, 0.40, 0.62, 0.34)
+ACCENT_COLOR = (1.0, 0.80, 0.44, 0.95)
+# Button state colors: (ready, pressed, rollover, disabled).
+BUTTON_COLORS = (
+    (0.15, 0.08, 0.24, 0.90),
+    (0.92, 0.40, 0.62, 0.96),
+    (0.30, 0.16, 0.42, 0.95),
+    (0.10, 0.08, 0.14, 0.60),
+)
+VALUE_COLORS = (
+    (0.10, 0.07, 0.17, 0.90),
+    (0.92, 0.40, 0.62, 0.96),
+    (0.24, 0.13, 0.34, 0.95),
+    (0.10, 0.08, 0.14, 0.60),
+)
+ARROW_COLORS = (
+    (0.16, 0.09, 0.25, 0.92),
+    (0.92, 0.40, 0.62, 0.96),
+    (0.35, 0.18, 0.46, 0.95),
+    (0.10, 0.08, 0.14, 0.60),
+)
+VALUE_TEXT_COLOR = (1.0, 0.86, 0.55, 1.0)
+ARROW_TEXT_COLOR = (1.0, 0.80, 0.88, 1.0)
+FOCUS_HALF_WIDTH = 0.84
+FOCUS_HALF_HEIGHT = 0.057
 
 
 @dataclass
@@ -65,22 +96,21 @@ class _RowWidget:
         on_adjust: Callable[[int], None],
     ) -> None:
         self.spec = spec
+        self.y = y
         self.highlight = DirectFrame(
             parent=screen_root,
             frameColor=FOCUS_COLOR,
-            frameSize=(-0.90, 0.90, -0.052, 0.052),
+            frameSize=(-FOCUS_HALF_WIDTH, FOCUS_HALF_WIDTH, -FOCUS_HALF_HEIGHT, FOCUS_HALF_HEIGHT),
             pos=(0.0, 0.02, y),
-            relief=None,
+            relief=FLAT,
         )
         self.highlight.hide()
-        common = dict(
+        base_args = dict(
             parent=screen_root,
-            relief=None,
-            frameColor=(0.0, 0.0, 0.0, 0.0),
+            relief=FLAT,
             clickSound=None,
             rolloverSound=None,
             pressEffect=False,
-            text_fg=TEXT_COLOR,
             text_shadow=SHADOW,
         )
         self.label = None
@@ -89,17 +119,23 @@ class _RowWidget:
         self.value_button = None
         self.right = None
         if spec.kind == "action":
+            # Full-width pill button; frameSize is in the button's scaled units.
             self.button = DirectButton(
                 text=spec.label,
                 pos=(0.0, 0.0, y),
                 scale=0.072,
+                frameSize=(-10.6, 10.6, -0.72, 0.72),
+                frameColor=BUTTON_COLORS,
+                text_fg=TEXT_COLOR,
+                text_align=TextNode.ACenter,
+                text_pos=(0.0, -0.34),
                 command=on_activate,
-                **common,
+                **base_args,
             )
         else:
             self.label = OnscreenText(
                 text=spec.label,
-                pos=(-0.82, y),
+                pos=(-0.80, y),
                 scale=0.057,
                 fg=TEXT_COLOR,
                 align=TextNode.ALeft,
@@ -109,25 +145,36 @@ class _RowWidget:
             self.left = DirectButton(
                 text="<",
                 pos=(-0.08, 0.0, y),
-                scale=0.075,
-                frameSize=(-0.055, 0.055, -0.055, 0.055),
+                scale=0.070,
+                frameSize=(-0.72, 0.72, -0.72, 0.72),
+                frameColor=ARROW_COLORS,
+                text_fg=ARROW_TEXT_COLOR,
+                text_align=TextNode.ACenter,
+                text_pos=(0.0, -0.34),
                 command=lambda: on_adjust(-1),
-                **common,
+                **base_args,
             )
             self.value_button = DirectButton(
                 text="",
                 pos=(0.29, 0.0, y),
                 scale=0.060,
+                frameColor=VALUE_COLORS,
+                text_fg=VALUE_TEXT_COLOR,
+                text_align=TextNode.ACenter,
                 command=lambda: on_adjust(1),
-                **common,
+                **base_args,
             )
             self.right = DirectButton(
                 text=">",
                 pos=(0.67, 0.0, y),
-                scale=0.075,
-                frameSize=(-0.055, 0.055, -0.055, 0.055),
+                scale=0.070,
+                frameSize=(-0.72, 0.72, -0.72, 0.72),
+                frameColor=ARROW_COLORS,
+                text_fg=ARROW_TEXT_COLOR,
+                text_align=TextNode.ACenter,
+                text_pos=(0.0, -0.34),
                 command=lambda: on_adjust(1),
-                **common,
+                **base_args,
             )
             self.refresh()
 
@@ -144,7 +191,7 @@ class _RowWidget:
 
 
 class _MenuScreen:
-    """One full-screen menu with a title, subtitle, rows, and footer help."""
+    """One full-screen menu with a title, accent rule, subtitle, rows, and footer."""
 
     def __init__(
         self,
@@ -156,18 +203,22 @@ class _MenuScreen:
         *,
         on_click: Callable[[], None],
         title_z: float,
+        accent_z: float,
         subtitle_z: float,
         start_z: float,
         spacing: float,
         title_scale: float = 0.10,
         footer_z: float = -0.86,
+        note: str | None = None,
     ) -> None:
         self.root = DirectFrame(
             parent=showbase.aspect2d,
             frameColor=OVERLAY_COLOR,
             frameSize=(-4.0, 4.0, -2.0, 2.0),
-            relief=None,
+            relief=FLAT,
         )
+        self.accent_z = accent_z
+        self.footer_z = footer_z
         OnscreenText(
             text=title,
             pos=(0.0, title_z),
@@ -176,6 +227,13 @@ class _MenuScreen:
             align=TextNode.ACenter,
             shadow=SHADOW,
             parent=self.root,
+        )
+        self.accent = DirectFrame(
+            parent=self.root,
+            frameColor=ACCENT_COLOR,
+            frameSize=(-0.26, 0.26, -0.005, 0.005),
+            pos=(0.0, 0.02, accent_z),
+            relief=FLAT,
         )
         OnscreenText(
             text=subtitle,
@@ -195,8 +253,19 @@ class _MenuScreen:
             shadow=SHADOW,
             parent=self.root,
         )
+        if note:
+            OnscreenText(
+                text=note,
+                pos=(0.0, footer_z - 0.085),
+                scale=0.026,
+                fg=NOTE_COLOR,
+                align=TextNode.ACenter,
+                shadow=SHADOW,
+                parent=self.root,
+            )
         self._on_click = on_click
         self.rows: list[_RowWidget] = []
+        self.row_ys: list[float] = []
         self._rows_by_name: dict[str, _RowWidget] = {}
         self._focus = 0
         for index, spec in enumerate(specs):
@@ -209,6 +278,7 @@ class _MenuScreen:
                 on_adjust=lambda delta, index=index: self._adjust_row(index, delta),
             )
             self.rows.append(widget)
+            self.row_ys.append(y)
             self._rows_by_name[spec.name] = widget
         self.root.hide()
 
@@ -395,11 +465,14 @@ class GameMenus:
             "Up/Down: select    Enter: choose    Esc: quit",
             main_specs,
             on_click=self._click,
-            title_z=0.50,
-            subtitle_z=0.31,
-            start_z=0.05,
-            spacing=0.16,
-            title_scale=0.14,
+            title_z=0.56,
+            accent_z=0.435,
+            subtitle_z=0.355,
+            start_z=0.17,
+            spacing=0.145,
+            title_scale=0.155,
+            footer_z=-0.78,
+            note="Unofficial fan prototype. Not affiliated with Rockstar Games.",
         )
         self.pause_screen = _MenuScreen(
             showbase,
@@ -408,11 +481,13 @@ class GameMenus:
             "Up/Down: select    Enter: choose    Esc: resume",
             pause_specs,
             on_click=self._click,
-            title_z=0.50,
-            subtitle_z=0.32,
-            start_z=0.10,
-            spacing=0.15,
-            title_scale=0.12,
+            title_z=0.56,
+            accent_z=0.435,
+            subtitle_z=0.36,
+            start_z=0.17,
+            spacing=0.14,
+            title_scale=0.13,
+            footer_z=-0.80,
         )
         self.settings_screen = _MenuScreen(
             showbase,
@@ -421,11 +496,13 @@ class GameMenus:
             "Up/Down: select    Left/Right: change    Enter: choose    Esc: back",
             settings_specs,
             on_click=self._click,
-            title_z=0.66,
-            subtitle_z=0.55,
-            start_z=0.37,
-            spacing=0.115,
-            title_scale=0.10,
+            title_z=0.68,
+            accent_z=0.525,
+            subtitle_z=0.585,
+            start_z=0.405,
+            spacing=0.107,
+            title_scale=0.105,
+            footer_z=-0.86,
         )
         self._screens = {
             MENU: self.main_screen,
