@@ -46,9 +46,15 @@ jobs:
         shell: pwsh
         run: |
           $env:PYTHONUNBUFFERED = "1"
-          python main.py --self-test
-          if ($LASTEXITCODE -ne 0) {
-            Write-Error "Python self-test failed with exit code $LASTEXITCODE"
+          $log = Join-Path $env:RUNNER_TEMP "selftest.log"
+          & python main.py --self-test *>&1 | Tee-Object -FilePath $log
+          $code = $LASTEXITCODE
+          if ($code -ne 0) {
+            $tail = (@(Get-Content $log -ErrorAction SilentlyContinue) | Select-Object -Last 30) -join " || "
+            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+            $tail = $tail.Replace("%", "%25").Replace("`r", "").Replace("`n", "%0A")
+            Write-Host "::error title=Python self-test failed::$tail"
+            Write-Error "Python self-test failed with exit code $code"
             exit 1
           }
           Write-Host "Python self-test passed."
@@ -59,13 +65,19 @@ jobs:
       - name: Smoke test EXE (no window)
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath "dist\GTA6LowEnd.exe" -ArgumentList "--self-test" -PassThru
+          $out = Join-Path $env:RUNNER_TEMP "exe_selftest_out.txt"
+          $err = Join-Path $env:RUNNER_TEMP "exe_selftest_err.txt"
+          $p = Start-Process -FilePath "dist\GTA6LowEnd.exe" -ArgumentList "--self-test" -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
           if (-not $p.WaitForExit(180000)) {
             $p.Kill()
             Write-Error "EXE self-test timed out after 180 seconds"
             exit 1
           }
           if ($p.ExitCode -ne 0) {
+            $tail = (@(Get-Content $out, $err -ErrorAction SilentlyContinue) | Select-Object -Last 30) -join " || "
+            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+            $tail = $tail.Replace("%", "%25").Replace("`r", "").Replace("`n", "%0A")
+            Write-Host "::error title=EXE self-test failed::$tail"
             Write-Error "EXE self-test failed with exit code $($p.ExitCode)"
             exit 1
           }
